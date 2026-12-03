@@ -25,12 +25,16 @@ pkgdesc="TUI-менеджер и трей-клиент для Xray-core"
 arch=('x86_64' 'aarch64')
 url="https://github.com/fahrenheitd99/fluffify-proxy-client"
 license=('GPL-3.0-or-later')
-# xray — само ядро (клиент ищет xray/exe в PATH или рядом с собой),
 # librsvg даёт rsvg-convert для отрисовки символической иконки трея
-# (без него клиент использует встроенную PNG-заглушку).
-# GTK и libappindicator не нужны: трей в Linux работает через DBus
+# (без него клиент использует встроенную PNG-заглушку). GTK и
+# libappindicator не нужны: трей в Linux работает через DBus
 # (org.kde.StatusNotifierItem + com.canonical.dbusmenu), чистый Go.
-depends=('xray' 'librsvg')
+depends=('librsvg')
+# Ядро xray в официальных репозиториях Arch отсутствует (только AUR):
+# жёсткий depends сломал бы установку пакета (pacman не умеет AUR).
+# Клиент сам подтягивает релиз ядра с GitHub в ~/.local/share/fluffify/bin
+# при первом запуске; если системный xray установлен — использует его.
+optdepends=('xray: системное ядро Xray-core (иначе клиент скачает его сам при первом запуске)')
 makedepends=('go' 'git')
 provides=('fluffify' 'xray-tui')
 conflicts=('fluffify' 'xray-tui')

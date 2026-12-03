@@ -14,7 +14,12 @@ import (
 func TestHandleStartTUNWithoutRights(t *testing.T) {
 	old := tunRequiresAdmin
 	tunRequiresAdmin = func() bool { return true }
-	defer func() { tunRequiresAdmin = old }()
+	oldProblem := tunStartupProblem
+	tunStartupProblem = func(string) string { return "" }
+	defer func() {
+		tunRequiresAdmin = old
+		tunStartupProblem = oldProblem
+	}()
 
 	d := New("/tmp/fluffify-test.sock", "")
 	d.elevated = false
@@ -38,7 +43,12 @@ func TestHandleStartTUNWithoutRights(t *testing.T) {
 func TestHandleStartTUNCoreErrorIsNotRightsHint(t *testing.T) {
 	old := tunRequiresAdmin
 	tunRequiresAdmin = func() bool { return true }
-	defer func() { tunRequiresAdmin = old }()
+	oldProblem := tunStartupProblem
+	tunStartupProblem = func(string) string { return "" }
+	defer func() {
+		tunRequiresAdmin = old
+		tunStartupProblem = oldProblem
+	}()
 
 	d := New("/tmp/fluffify-test.sock", "")
 	d.elevated = true
@@ -70,5 +80,52 @@ func TestStatusReportsElevation(t *testing.T) {
 	d.elevated = true
 	if !d.statusSnapshot().Elevated {
 		t.Fatal("статус должен сообщать о правах администратора")
+	}
+}
+
+// В Linux демон без CAP_NET_ADMIN/файловых кап ядра получает 409 с
+// инструкцией ещё до запуска ядра — вместо невнятного
+// «app/proxyman/inbound: operation not permitted».
+func TestHandleStartTUNWithoutCapsOnLinux(t *testing.T) {
+	old := tunRequiresAdmin
+	tunRequiresAdmin = func() bool { return false }
+	oldProblem := tunStartupProblem
+	tunStartupProblem = func(string) string {
+		return "TUN недоступен: нужны capabilities"
+	}
+	defer func() {
+		tunRequiresAdmin = old
+		tunStartupProblem = oldProblem
+	}()
+
+	d := New("/tmp/fluffify-test.sock", "")
+	d.elevated = false
+
+	req := httptest.NewRequest(http.MethodPost, "/start",
+		strings.NewReader(`{"mode":"tun","config":{"outbounds":[]}}`))
+	rec := httptest.NewRecorder()
+	d.handleStart(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("код ответа %d, ждали %d: %s", rec.Code, http.StatusConflict, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "capabilities") {
+		t.Fatalf("в ошибке нет инструкции про capabilities: %s", rec.Body.String())
+	}
+}
+
+// tun_ready в статусе отражает предпроверку TUN.
+func TestStatusReportsTunReady(t *testing.T) {
+	old := tunStartupProblem
+	tunStartupProblem = func(string) string { return "" }
+	d := New("/tmp/fluffify-test.sock", "")
+	if !d.statusSnapshot().TunReady {
+		t.Fatal("при пустой проблеме tun_ready должен быть true")
+	}
+
+	tunStartupProblem = func(string) string { return "нет прав" }
+	defer func() { tunStartupProblem = old }()
+	if d.statusSnapshot().TunReady {
+		t.Fatal("при проблеме tun_ready должен быть false")
 	}
 }

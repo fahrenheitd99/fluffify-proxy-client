@@ -8,7 +8,7 @@ import (
 	"xray-tui/internal/osutil"
 )
 
-func runTUNSetup() error {
+func runTUNSetup([]string) error {
 	if osutil.HasTunPermission() {
 		fmt.Println("Права администратора есть — TUN доступен (ядро и wintun.dll уже извлечены в %LocalAppData%\\Fluffify\\bin).")
 		return nil

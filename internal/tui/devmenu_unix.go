@@ -54,7 +54,9 @@ func openDaemonJournal() {
 	unit := "xray-tui.service"
 	prefix := "journalctl --user -n 300 -f -u "
 	if autostart.SystemDaemonUnitAvailable() {
-		unit = "fluffify-daemon@" + currentUserNameSafe() + ".service"
+		// Экземпляр юнита — числовой UID (см. autostart): журнал ведётся
+		// именно по нему.
+		unit = autostart.SystemUnitInstance()
 		prefix = "journalctl -n 300 -f -u "
 	}
 	_ = devterm.Terminal(prefix+unit, false)
@@ -98,21 +100,8 @@ func polkitRuleInstalled() bool {
 	return err == nil
 }
 
-func currentUserNameSafe() string {
-	if u := os.Getenv("USER"); u != "" {
-		return u
-	}
-	if u := os.Getenv("LOGNAME"); u != "" {
-		return u
-	}
-	out, err := exec.Command("id", "-un").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// resolveXrayBin — путь к бинарнику ядра (системный или из PATH).
+// resolveXrayBin — путь к бинарнику ядра (системный, portable или
+// скачанный в юзер-каталог).
 func resolveXrayBin() string {
 	return osutil.ResolveBinary("xray")
 }

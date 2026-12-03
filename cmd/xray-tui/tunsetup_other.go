@@ -4,6 +4,6 @@ package main
 
 import "errors"
 
-func runTUNSetup() error {
+func runTUNSetup([]string) error {
 	return errors.New("настройка TUN поддерживается только в Linux и Windows")
 }

@@ -51,6 +51,10 @@ const tempTestConfig = `{
 // на TUN без прав администратора.
 var tunRequiresAdmin = osutil.TunRequiresAdmin
 
+// tunStartupProblem — предпроверка TUN: сможет ли ядро запуститься в этом
+// окружении. Переменная для тестов.
+var tunStartupProblem = osutil.TUNStartupProblem
+
 type Daemon struct {
 	socketPath string
 	runner     *core.Runner
@@ -247,7 +251,8 @@ func (d *Daemon) statusSnapshot() ipc.StatusResponse {
 	tunName := d.tunName
 	d.mu.Unlock()
 
-	resp := ipc.StatusResponse{Running: running, Elevated: d.elevated}
+	resp := ipc.StatusResponse{Running: running, Elevated: d.elevated,
+		TunReady: tunStartupProblem(d.xrayBin) == ""}
 	if running {
 		resp.Profile = profile
 		resp.Mode = mode
@@ -294,12 +299,21 @@ func (d *Daemon) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// В Windows TUN создаёт виртуальный адаптер, а это доступно только
-	// процессу с правами администратора. В Linux права выданы бинарнику xray.
-	if mode == "tun" && tunRequiresAdmin() && !d.elevated {
-		writeJSON(w, http.StatusConflict, ipc.ErrorResponse{Error: fmt.Sprintf(
-			"TUN требует прав администратора — перезапусти демон командой: %s restart-admin",
-			osutil.SelfName())})
-		return
+	// процессу с правами администратора. В Linux ядро должно получить
+	// CAP_NET_ADMIN: system-юнит с ambient-капами, root или файловые капы
+	// на бинарнике xray — проверяем заранее, чтобы вместо невнятной ошибки
+	// ядра «operation not permitted» клиент получил инструкцию.
+	if mode == "tun" {
+		if tunRequiresAdmin() && !d.elevated {
+			writeJSON(w, http.StatusConflict, ipc.ErrorResponse{Error: fmt.Sprintf(
+				"TUN требует прав администратора — перезапусти демон командой: %s restart-admin",
+				osutil.SelfName())})
+			return
+		}
+		if problem := tunStartupProblem(d.xrayBin); problem != "" {
+			writeJSON(w, http.StatusConflict, ipc.ErrorResponse{Error: problem})
+			return
+		}
 	}
 
 	if len(cfg) == 0 {

@@ -4,6 +4,10 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+# Экземпляр юнита — числовой UID пользователя (fluffify-daemon@1000):
+# User= принимает и UID, а XDG_RUNTIME_DIR=/run/user/%i тогда совпадает
+# с каталогом, который logind создаёт при входе (инстанс с логином давал
+# бы несуществующий /run/user/<логин> и рестарт-луп демона).
 Type=simple
 User=%i
 # Точный минимум прав: TUN-интерфейс (CAP_NET_ADMIN) и raw-сокеты для

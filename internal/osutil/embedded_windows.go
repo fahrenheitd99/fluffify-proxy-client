@@ -65,6 +65,13 @@ func gunzipBytes(data []byte) ([]byte, error) {
 	return io.ReadAll(zr)
 }
 
+// EnsureCoreFilesProgress — единый с Linux интерфейс подготовки ядра:
+// распаковка встроенных файлов, прогресс не нужен (файлы внутри exe).
+// Возвращает каталог с ядром.
+func EnsureCoreFilesProgress(ProgressFn) (string, error) {
+	return EnsureCoreFiles()
+}
+
 // CoreBinPath — путь к встроенному ядру xray.exe. Пустая строка не
 // возвращается: если извлечение не удалось, всё равно отдаём путь в
 // %LocalAppData% (клиент покажет ошибку запуска ядра).

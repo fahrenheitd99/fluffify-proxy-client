@@ -103,6 +103,9 @@ type subSyncDoneMsg struct {
 
 type elevateDoneMsg struct{ err error }
 
+// tunFixDoneMsg — результат приведения демона к TUN-готовности (Linux).
+type tunFixDoneMsg struct{ err error }
+
 type devStatusMsg struct {
 	st     *ipc.DevStatusResponse
 	err    error
@@ -432,6 +435,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.busy = false
 		m.notice = "Демон перезапущен с правами администратора"
+		m.noticeErr = false
+		return m, m.fetchStatusCmd()
+
+	case tunFixDoneMsg:
+		if msg.err != nil {
+			m.busy = false
+			m.connecting = false
+			m.pendingConnect = nil
+			m.notice = "Не удалось подготовить TUN: " + msg.err.Error()
+			m.noticeErr = true
+			return m, nil
+		}
+		if m.pendingConnect != nil {
+			prof := *m.pendingConnect
+			m.pendingConnect = nil
+			return m.beginConnect(prof, "Демон с правами TUN — подключаюсь...")
+		}
+		m.busy = false
+		m.notice = "Демон переведён в режим с правами TUN"
 		m.noticeErr = false
 		return m, m.fetchStatusCmd()
 
@@ -972,6 +994,22 @@ func (m model) beginConnect(prof config.Profile, notice string) (tea.Model, tea.
 		}
 	}
 
+	// TUN в Linux требует CAP_NET_ADMIN у демона (system-юнит с
+	// ambient-капами, root или файловые капы ядра). Если демон не готов —
+	// приводим его в готовность: один pkexec-запрос пароля при установке
+	// без пакета, без пароля при пакетной.
+	if m.store.Settings.Mode == config.ModeTUN && !osutil.TunRequiresAdmin() {
+		daemonDown := m.daemonErr != "" || m.status == nil && m.daemonErr == ""
+		if daemonDown || m.status != nil && !m.status.TunReady {
+			pending := prof
+			m.pendingConnect = &pending
+			m.busy = true
+			m.notice = "TUN: поднимаю демона с правами (может быть запрошен пароль)…"
+			m.noticeErr = false
+			return m, ensureTUNDaemonCmd(m.sock)
+		}
+	}
+
 	m.busy = true
 	m.connecting = true
 	m.animGen++
@@ -1001,6 +1039,17 @@ func elevateDaemonCmd(sock string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		return elevateDoneMsg{err: daemon.RestartElevated(ctx, sock)}
+	}
+}
+
+// ensureTUNDaemonCmd приводит демона в состояние, пригодное для TUN
+// (Linux): установка system-юнита через pkexec при необходимости и
+// перезапуск демона через юнит.
+func ensureTUNDaemonCmd(sock string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+		return tunFixDoneMsg{err: daemon.EnsureTUNReady(ctx, sock)}
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,6 +86,9 @@ func run(cmd string, args []string) error {
 		tray.Run(sock)
 		return nil
 	case "tui":
+		if err := ensureCoreForUI(); err != nil {
+			return err
+		}
 		ensureDaemonRunning(sock)
 		if tui.HasGUI() {
 			tray.EnsureRunning()
@@ -183,7 +187,7 @@ func run(cmd string, args []string) error {
 		return runOpen(sock)
 
 	case "tun-setup":
-		return runTUNSetup()
+		return runTUNSetup(args)
 
 	case "geo":
 		return runGeo(args)
@@ -194,13 +198,43 @@ func run(cmd string, args []string) error {
 	}
 }
 
-// ensureCoreExtracted распаковывает встроенное ядро (xray.exe и wintun.dll
-// в Windows) в %LocalAppData%\Fluffify\bin — там ядро живёт постоянно, exe
-// можно носить куда угодно. В Linux это no-op: ядро ставится системным
-// пакетом и ищется в PATH.
+// ensureCoreExtracted подтягивает ядро перед стартом демона: в Windows —
+// распаковка встроенных xray.exe/wintun.dll в %LocalAppData%; в Linux —
+// скачивание релиза Xray-core с GitHub в юзер-каталог, если системного
+// пакета нет (тихо: демона запускают в фоне).
 func ensureCoreExtracted() error {
 	if _, err := osutil.EnsureCoreFiles(); err != nil {
-		return fmt.Errorf("не удалось извлечь встроенное ядро: %w", err)
+		return fmt.Errorf("не удалось подготовить ядро: %w", err)
+	}
+	return nil
+}
+
+// ensureCoreForUI подтягивает ядро до старта демона из интерактивной
+// команды (tui/open). Windows: встроенные файлы распаковываются тихо.
+// Linux: если системного xray нет, релиз Xray-core скачивается с GitHub —
+// с видимым прогрессом.
+func ensureCoreForUI() error {
+	if runtime.GOOS == "windows" {
+		return ensureCoreExtracted()
+	}
+
+	downloaded := false
+	lastMB := int64(-1)
+	dir, err := osutil.EnsureCoreFilesProgress(func(done, total int64) {
+		downloaded = true
+		if total <= 0 || done>>20 == lastMB {
+			return
+		}
+		lastMB = done >> 20
+		fmt.Printf("\rСкачиваю ядро Xray-core %s: %s из %s…  ",
+			about.XrayCoreVersion, formatBytes(done), formatBytes(total))
+	})
+	if err != nil {
+		return fmt.Errorf("не удалось подготовить ядро: %w", err)
+	}
+	if downloaded && dir != "" {
+		fmt.Printf("\rСкачиваю ядро Xray-core %s: готово            \n", about.XrayCoreVersion)
+		fmt.Printf("Ядро установлено в %s\n", dir)
 	}
 	return nil
 }
@@ -976,6 +1010,9 @@ func runGeo(args []string) error {
 
 func runOpen(sock string) error {
 	osutil.HideConsoleIfOwned()
+	if err := ensureCoreForUI(); err != nil {
+		return err
+	}
 	ensureDaemonRunning(sock)
 	if !tui.HasGUI() {
 		return tui.Run(sock)

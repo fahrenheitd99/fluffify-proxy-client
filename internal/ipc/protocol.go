@@ -30,6 +30,10 @@ type StatusResponse struct {
 	UptimeSec int64     `json:"uptime_sec"`
 	// Elevated — запущен ли демон с правами администратора (нужно для TUN).
 	Elevated bool `json:"elevated"`
+	// TunReady — готов ли демон запустить TUN прямо сейчас: в Linux это
+	// CAP_NET_ADMIN у демона или файловые капы ядра xray; в Windows — то же,
+	// что Elevated. Клиент по нему решает, нужен ли перезапуск через юнит/UAC.
+	TunReady bool `json:"tun_ready"`
 }
 
 type LogsResponse struct {

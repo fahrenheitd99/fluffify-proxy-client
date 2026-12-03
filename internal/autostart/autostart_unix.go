@@ -3,6 +3,7 @@
 package autostart
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,17 +35,27 @@ func SystemDaemonUnitAvailable() bool {
 	return err == nil
 }
 
-// currentUserName — имя пользователя для экземпляра fluffify-daemon@<name>.
-func currentUserName() string {
-	if u, err := user.Current(); err == nil && u.Username != "" {
-		return u.Username
+// currentUserUID — числовой UID для экземпляра fluffify-daemon@<uid>.
+// Инстанс — именно UID, а не логин: юнит ставит XDG_RUNTIME_DIR=/run/user/%i,
+// а logind создаёт каталог по числовому UID; инстанс с логином дал бы
+// несуществующий /run/user/<логин> и рестарт-луп демона.
+func currentUserUID() string {
+	if u, err := user.Current(); err == nil && u.Uid != "" {
+		return u.Uid
 	}
-	return os.Getenv("USER")
+	return fmt.Sprint(os.Getuid())
 }
 
 // systemUnitInstance — имя экземпляра шаблонного system-юнита.
 func systemUnitInstance() string {
-	return "fluffify-daemon@" + currentUserName() + ".service"
+	return "fluffify-daemon@" + currentUserUID() + ".service"
+}
+
+// SystemUnitInstance — публичное имя экземпляра system-юнита текущего
+// пользователя (fluffify-daemon@<uid>.service) — для журналов и
+// systemctl-команд в UI.
+func SystemUnitInstance() string {
+	return systemUnitInstance()
 }
 
 // Enabled сообщает, обеспечен ли автозапуск демона. С system-юнитом демон
@@ -137,6 +148,125 @@ func unitMatchesExe(content, exe string) bool {
 	return strings.Contains(content, "ExecStart="+exe+" ")
 }
 
+// systemDaemonUnitContent — текст system-юнита для установок без пакета
+// (ExecStart указывает на текущий бинарник). Пакетный вариант —
+// packaging/fluffify-daemon@.service; семантика та же: минимальный набор
+// кап с наследованием в child-процесс ядра xray.
+func systemDaemonUnitContent(exe string) string {
+	return fmt.Sprintf(`[Unit]
+Description=Fluffify xray-core daemon (%%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Экземпляр юнита — числовой UID пользователя (fluffify-daemon@1000):
+# User= принимает и UID, а XDG_RUNTIME_DIR=/run/user/%%i тогда совпадает
+# с каталогом, который logind создаёт при входе.
+Type=simple
+User=%%i
+# Точный минимум прав: TUN-интерфейс (CAP_NET_ADMIN) и raw-сокеты для
+# ICMP-пинга (CAP_NET_RAW). Ядро xray запускается child-процессом и
+# наследует эти capabilities; setcap на бинарнике ядра не нужен.
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+# Сокет IPC живёт в $XDG_RUNTIME_DIR/xray-tui/daemon.sock — тот же путь,
+# что ищут TUI/трей юзера.
+Environment=XDG_RUNTIME_DIR=/run/user/%%i
+ExecStart=%s daemon
+Restart=on-failure
+RestartSec=3
+`, exe)
+}
+
+// polkitRule — то же правило, что пакет кладёт в
+// /usr/share/polkit-1/rules.d/50-fluffify-daemon.rules (packaging/):
+// управление юнитом fluffify-daemon@* без пароля для wheel в активной
+// сессии + четыре действия resolve1 для перехвата DNS.
+const polkitRule = `polkit.addRule(function(action, subject) {
+    if (!subject.local || !subject.active || !subject.isInGroup("wheel")) {
+        return;
+    }
+
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("unit") || "").startsWith("fluffify-daemon@")) {
+        return polkit.Result.YES;
+    }
+
+    switch (action.id) {
+        case "org.freedesktop.resolve1.set-dns-servers":
+        case "org.freedesktop.resolve1.set-domains":
+        case "org.freedesktop.resolve1.set-default-route":
+        case "org.freedesktop.resolve1.revert":
+            return polkit.Result.YES;
+    }
+});`
+
+// installScript — тело скрипта, выполняемого pkexec: system-юнит (если
+// пакетного нет — юнит в /etc перекрыл бы его после установки пакета),
+// polkit-правило и перечитывание юнитов.
+const installScript = `set -e
+if [ ! -f /usr/lib/systemd/system/fluffify-daemon@.service ]; then
+  cat > /etc/systemd/system/fluffify-daemon@.service <<'FLUFFIFY_UNIT'
+%s
+FLUFFIFY_UNIT
+fi
+mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-fluffify-daemon.rules <<'FLUFFIFY_RULES'
+%s
+FLUFFIFY_RULES
+systemctl daemon-reload
+`
+
+// InstallSystemDaemonUnit устанавливает system-юнит демона и polkit-правило
+// через pkexec — один запрос пароля. Нужно установкам без пакета (go build,
+// portable-папка): пакет кладёт оба файла сам. Пакетный юнит
+// (/usr/lib/systemd/system) не перетирается.
+func InstallSystemDaemonUnit() error {
+	if _, err := exec.LookPath("pkexec"); err != nil {
+		return fmt.Errorf("pkexec не найден — установи юнит и правило вручную (packaging/fluffify-daemon@.service)")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+
+	script := fmt.Sprintf(installScript, systemDaemonUnitContent(exe), polkitRule)
+	tmp, err := os.CreateTemp("", "fluffify-install-*.sh")
+	if err != nil {
+		return err
+	}
+	path := tmp.Name()
+	defer func() { _ = os.Remove(path) }()
+	if _, err := tmp.WriteString(script); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		return err
+	}
+
+	out, err := exec.Command("pkexec", "/bin/sh", path).CombinedOutput()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 126 {
+			return fmt.Errorf("запрос прав отклонён (pkexec)")
+		}
+		msg := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("установка юнита не удалась: %s", msg)
+	}
+	return nil
+}
+
 // Start поднимает демон. С пакетным system-юнитом — через systemctl start
 // (polkit-правило пакета снимает запрос пароля для wheel в активной сессии);
 // /run/user/<uid> к этому моменту существует, поскольку вызов идёт из
@@ -145,11 +275,12 @@ func unitMatchesExe(content, exe string) bool {
 // daemon-reload systemd продолжал бы рестарт-луп старого описания.
 func Start() bool {
 	if SystemDaemonUnitAvailable() {
-		// Прошлая схема могла оставить включённый user-юнит: его демон
-		// держал бы IPC-сокет и мешал system-демону. Гасим best-effort —
-		// это юзерские права, пароль не нужен.
+		// Гасим мусор: инстансы старой схемы именования (@<логин> вместо
+		// @<UID>) с рестарт-лупом и user-юнит, чей демон держал бы IPC-сокет
+		// и мешал system-демону. Всё это — юзерские операции, пароль не нужен.
+		_ = exec.Command("systemctl", "stop", "fluffify-daemon@*.service").Run()
+		_ = exec.Command("systemctl", "reset-failed", "fluffify-daemon@*.service").Run()
 		_ = exec.Command("systemctl", "--user", "disable", "--now", unitName).Run()
-		_ = exec.Command("systemctl", "reset-failed", systemUnitInstance()).Run()
 		return exec.Command("systemctl", "start", systemUnitInstance()).Run() == nil
 	}
 
