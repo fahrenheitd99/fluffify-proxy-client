@@ -724,9 +724,9 @@ func (m model) runBatchPing(targets []config.Profile) (tea.Model, tea.Cmd) {
 	if len(targets) == 0 {
 		return m, nil
 	}
-	workers := 4
+	workers := 16
 	if m.store.Settings.PingMode == config.PingModeICMP {
-		workers = 16
+		workers = 32
 
 	}
 	sem := make(chan struct{}, workers)

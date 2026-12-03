@@ -218,21 +218,13 @@ func preparePingConfig(raw []byte, port int) ([]byte, error) {
 	delete(doc, "api")
 	delete(doc, "stats")
 
-	if routing, ok := doc["routing"].(map[string]any); ok {
-		if rules, ok := routing["rules"].([]any); ok {
-			filtered := make([]any, 0, len(rules))
-			for _, r := range rules {
-				m, ok := r.(map[string]any)
-				if ok {
-					if outTag, _ := m["outboundTag"].(string); outTag == "api" {
-						continue
-					}
-				}
-				filtered = append(filtered, r)
-			}
-			routing["rules"] = filtered
-		}
-	}
+	// Для пинга роутинг не нужен: весь трафик идёт в первый (прокси)
+	// outbound. Провайдерский routing с гео-условиями рушил ядро без
+	// геобаз, балансеры требовали observatory — и нода «не пинговалась».
+	delete(doc, "routing")
+	delete(doc, "balancers")
+	delete(doc, "burstObservatory")
+	delete(doc, "observatory")
 
 	doc["log"] = map[string]any{"loglevel": "error"}
 	doc["inbounds"] = []map[string]any{

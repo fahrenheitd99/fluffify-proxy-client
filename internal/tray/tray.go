@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,7 +157,16 @@ func onReady(socketPath string) {
 		serverItems []serverItem
 		serverSig   string
 		checkedProf string // profID с галочкой ("" — ни один)
+		// groupOffset — текущая страница по группам серверов. Системные меню
+		// трея рисуют KDE/Windows: высоту и ширину окна мы не задаём, поэтому
+		// длинная подписка разбивается на страницы («↓ Ещё» / «↑ Назад») —
+		// иначе меню уходило за экран вверх.
+		groupOffset map[string]int
 	)
+	// serversPage — максимум серверов на страницу группы (влезает на любой экран).
+	const serversPage = 20
+	serversNavCh := make(chan string, 4) // "+|ключ" или "-|ключ"
+	groupOffset = map[string]int{}
 	mNoServers := mServers.AddSubMenuItem("Нет серверов — добавь в Fluffify", "")
 	mNoServers.Disable()
 
@@ -180,14 +190,24 @@ func onReady(socketPath string) {
 		}
 		serverItems = nil
 
-		addGroup := func(title string, profiles []config.Profile) {
+		addGroup := func(key, title string, profiles []config.Profile) {
 			if len(profiles) == 0 {
 				return
 			}
 			parent := mServers.AddSubMenuItem(
 				fmt.Sprintf("%s (%d)", title, len(profiles)), "")
 			serverItems = append(serverItems, serverItem{item: parent})
-			for _, p := range profiles {
+
+			off := groupOffset[key]
+			if off < 0 || off >= len(profiles) {
+				off = 0
+				groupOffset[key] = 0
+			}
+			view := profiles[off:]
+			if len(view) > serversPage {
+				view = view[:serversPage]
+			}
+			for _, p := range view {
 				title := serverTitle(p)
 				item := parent.AddSubMenuItemCheckbox(title, "", false)
 				serverItems = append(serverItems, serverItem{item: item, profID: p.ID, name: title})
@@ -197,6 +217,27 @@ func onReady(socketPath string) {
 					}
 				}(p.ID, item.ClickedCh)
 			}
+			if off > 0 {
+				up := parent.AddSubMenuItem("↑ Назад",
+					fmt.Sprintf("страница %d из %d", off/serversPage+1, (len(profiles)+serversPage-1)/serversPage))
+				serverItems = append(serverItems, serverItem{item: up})
+				go func(k string, ch <-chan struct{}) {
+					for range ch {
+						serversNavCh <- "-|" + k
+					}
+				}(key, up.ClickedCh)
+			}
+			if off+len(view) < len(profiles) {
+				rest := len(profiles) - (off + len(view))
+				down := parent.AddSubMenuItem(fmt.Sprintf("↓ Ещё (%d)", rest),
+					"следующая страница серверов")
+				serverItems = append(serverItems, serverItem{item: down})
+				go func(k string, ch <-chan struct{}) {
+					for range ch {
+						serversNavCh <- "+|" + k
+					}
+				}(key, down.ClickedCh)
+			}
 		}
 
 		var locals []config.Profile
@@ -205,7 +246,7 @@ func onReady(socketPath string) {
 				locals = append(locals, p)
 			}
 		}
-		addGroup("Свои серверы", locals)
+		addGroup("locals", "Свои серверы", locals)
 		for _, sub := range store.Subscriptions {
 			var ps []config.Profile
 			for _, p := range store.Profiles {
@@ -213,7 +254,7 @@ func onReady(socketPath string) {
 					ps = append(ps, p)
 				}
 			}
-			addGroup(uiutil.Display(sub.Name), ps)
+			addGroup("sub:"+sub.ID, uiutil.Display(sub.Name), ps)
 		}
 
 		if len(serverItems) == 0 {
@@ -621,6 +662,22 @@ func onReady(socketPath string) {
 				// Мягкий перезапуск Xray: конфиг заново собирается из store,
 				// поэтому свежие ноды и правила подхватываются сразу.
 				connectProfile(nil)
+				syncUI()
+
+			case nav := <-serversNavCh:
+				// Листание страниц группы: сдвигаем смещение и пересобираем
+				// дерево. Меню всегда влезает в экран.
+				if delta, key, ok := strings.Cut(nav, "|"); ok {
+					if d, err := strconv.Atoi(delta); err == nil {
+						groupOffset[key] += d
+						if groupOffset[key] < 0 {
+							groupOffset[key] = 0
+						}
+						if store, loadErr := config.Load(); loadErr == nil {
+							rebuildServers(store)
+						}
+					}
+				}
 				syncUI()
 
 			case profID := <-selectProfCh:
