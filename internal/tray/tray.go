@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"fyne.io/systray"
@@ -147,43 +146,27 @@ func onReady(socketPath string) {
 	// ключей). fyne/systray v1.12 умеет Remove, поэтому список не ограничен
 	// пулом слотов: при изменении подписок/серверов подменю пересобирается,
 	// а в остальное время обновляется только галочка активного сервера.
+	//
+	// Листание длинных списков — каскадом через «▼»: Qt закрывает меню после
+	// клика по любому обычному пункту, поэтому «▼» сделан родительским
+	// пунктом С ПОДМЕНЮ — клик/наведение открывает следующую страницу, а
+	// само меню остаётся открытым (многоразовая листалка, страницы идут
+	// каскадом вправо). Страницы строятся сразу до последней; там «▼» нет —
+	// кликать нечего и меню не схлопывается. На Windows системное меню
+	// скроллится колёсиком само — отдаём полный список.
 	selectProfCh := make(chan string, 4)
 	type serverItem struct {
 		item   *systray.MenuItem
-		profID string // "" — пункт-группа (подписка), клики не обрабатываются
+		profID string // "" — пункт-группа или листалка, клики не обрабатываются
 		name   string // отображаемое имя сервера (для галочки активного)
 	}
-	type serverGroup struct {
-		key       string
-		profiles  []config.Profile
-		off       int                 // смещение первого видимого сервера
-		nodeItems []*systray.MenuItem // слоты: на Linux ровно serversPage
-		up, down  *systray.MenuItem
-	}
 	var (
-		serverItems  []serverItem
-		serverGroups []*serverGroup
-		serverSig    string
-		checkedProf  string // profID с галочкой ("" — ни один)
-		// groupOffset — запомненная страница группы (переживает пересборки).
-		groupOffset map[string]int
+		serverItems []serverItem
+		serverSig   string
+		checkedProf string // profID с галочкой ("" — ни один)
 	)
-	// serversPage — максимум серверов на страницу группы (влезает на любой экран).
+	// serversPage — максимум серверов на страницу (влезает на любой экран).
 	const serversPage = 20
-	paginateServers := runtime.GOOS != "windows"
-	srvMu := new(sync.RWMutex) // защита g.off: меняет луп, читают горутины кликов
-	type navStep struct {
-		g     *serverGroup
-		delta int
-	}
-	type pickSlot struct {
-		g      *serverGroup
-		slot   int
-		profID string // сервер слота в момент клика (offset уже мог уехать)
-	}
-	navCh := make(chan navStep, 8)
-	pickCh := make(chan pickSlot, 16)
-	groupOffset = map[string]int{}
 	mNoServers := mServers.AddSubMenuItem("Нет серверов — добавь в Fluffify", "")
 	mNoServers.Disable()
 
@@ -201,130 +184,52 @@ func onReady(socketPath string) {
 		return b.String()
 	}
 
-	// refreshGroup переписывает слоты группы под текущее смещение: только
-	// лейблы/галочки/видимость — property-апдейты DBusMenu. Структура меню
-	// не меняется, поэтому открытый список Plasma обновляет сразу —
-	// это и есть скролл внутри окна фиксированного размера.
-	refreshGroup := func(g *serverGroup) {
-		srvMu.Lock()
-		defer srvMu.Unlock()
-		if g.off < 0 || g.off >= len(g.profiles) {
-			g.off = 0
-		}
-		groupOffset[g.key] = g.off
-		for i, it := range g.nodeItems {
-			idx := g.off + i
-			if idx < len(g.profiles) {
-				p := g.profiles[idx]
-				title := serverTitle(p)
-				it.SetTitle(title)
-				it.Uncheck()
-				it.Show()
-				for j := range serverItems {
-					if serverItems[j].item == it {
-						serverItems[j].profID = p.ID
-						serverItems[j].name = title
-						break
-					}
-				}
-			} else {
-				it.Uncheck()
-				it.Hide()
-			}
-		}
-		if g.up != nil {
-			if g.off > 0 {
-				g.up.Show()
-			} else {
-				g.up.Hide()
-			}
-		}
-		if g.down != nil {
-			if rest := len(g.profiles) - (g.off + serversPage); rest > 0 {
-				g.down.SetTooltip(fmt.Sprintf("листать вниз (ещё %d)", rest))
-				g.down.Show()
-			} else {
-				g.down.Hide()
-			}
-		}
-	}
-
 	rebuildServers := func(store *config.Store) {
 		for _, si := range serverItems {
 			si.item.Remove()
 		}
 		serverItems = nil
-		serverGroups = nil
 
-		// addGroup создаёт подменю группы: на Linux — листалка «▲ / слоты /
-		// «▼» (позиции фиксированы, как полосы скролла), на Windows — все
-		// серверы сразу (системный скролл колёсиком).
-		addGroup := func(key, title string, profiles []config.Profile) {
+		// addGroup строит каскад страниц: страница 0 — в подменю группы, далее
+		// каждая страница — дети «▼» предыдущей (по serversPage серверов;
+		// на Windows — всё сразу).
+		addGroup := func(key, groupTitle string, profiles []config.Profile) {
 			if len(profiles) == 0 {
 				return
 			}
-			g := &serverGroup{key: key, profiles: profiles}
+			_ = key
 			parent := mServers.AddSubMenuItem(
-				fmt.Sprintf("%s (%d)", title, len(profiles)), "")
+				fmt.Sprintf("%s (%d)", groupTitle, len(profiles)), "")
 			serverItems = append(serverItems, serverItem{item: parent})
 
-			g.off = groupOffset[key]
-			if g.off < 0 || g.off >= len(profiles) {
-				g.off = 0
-				groupOffset[key] = 0
-			}
-			if paginateServers {
-				g.up = parent.AddSubMenuItem("▲", "листать вверх")
-				serverItems = append(serverItems, serverItem{item: g.up})
-				go func(gr *serverGroup, ch <-chan struct{}) {
-					for range ch {
-						navCh <- navStep{g: gr, delta: -1}
-					}
-				}(g, g.up.ClickedCh)
-			}
-			nSlots := len(profiles)
-			if paginateServers {
-				nSlots = serversPage
-			}
-			for i := 0; i < nSlots; i++ {
-				var title string
-				if i < len(profiles) {
-					title = serverTitle(profiles[i])
+			host := parent
+			from := 0
+			for {
+				end := len(profiles)
+				if runtime.GOOS != "windows" && end-from > serversPage {
+					end = from + serversPage
 				}
-				item := parent.AddSubMenuItemCheckbox(title, "", false)
-				g.nodeItems = append(g.nodeItems, item)
-				if i < len(profiles) {
-					serverItems = append(serverItems, serverItem{item: item, profID: profiles[i].ID, name: title})
-				} else {
-					item.Hide()
-					serverItems = append(serverItems, serverItem{item: item})
-				}
-				go func(gr *serverGroup, slot int, ch <-chan struct{}) {
-					for range ch {
-						// Сервер слота фиксируется в момент клика: offset мог
-						// уехать к моменту обработки.
-						srvMu.RLock()
-						idx := gr.off + slot
-						var id string
-						if idx >= 0 && idx < len(gr.profiles) {
-							id = gr.profiles[idx].ID
+				for _, p := range profiles[from:end] {
+					title := serverTitle(p)
+					item := host.AddSubMenuItemCheckbox(title, "", false)
+					serverItems = append(serverItems, serverItem{item: item, profID: p.ID, name: title})
+					go func(id string, ch <-chan struct{}) {
+						for range ch {
+							selectProfCh <- id
 						}
-						srvMu.RUnlock()
-						pickCh <- pickSlot{g: gr, slot: slot, profID: id}
-					}
-				}(g, i, item.ClickedCh)
+					}(p.ID, item.ClickedCh)
+				}
+				if end >= len(profiles) {
+					break
+				}
+				// «▼» — родительский пункт с подменю: клик/наведение открывает
+				// следующую страницу, меню НЕ закрывается.
+				down := host.AddSubMenuItem("▼",
+					fmt.Sprintf("листать вниз (ещё %d)", len(profiles)-end))
+				serverItems = append(serverItems, serverItem{item: down})
+				host = down
+				from = end
 			}
-			if paginateServers {
-				g.down = parent.AddSubMenuItem("▼", "листать вниз")
-				serverItems = append(serverItems, serverItem{item: g.down})
-				go func(gr *serverGroup, ch <-chan struct{}) {
-					for range ch {
-						navCh <- navStep{g: gr, delta: 1}
-					}
-				}(g, g.down.ClickedCh)
-			}
-			serverGroups = append(serverGroups, g)
-			refreshGroup(g)
 		}
 
 		var locals []config.Profile
@@ -750,29 +655,6 @@ func onReady(socketPath string) {
 				// поэтому свежие ноды и правила подхватываются сразу.
 				connectProfile(nil)
 				syncUI()
-
-			case step := <-navCh:
-				// Листание группы: сдвигаем окно и переписываем подписи слотов
-				// (in-place, без пересоздания пунктов — открытый список
-				// обновляется мгновенно).
-				srvMu.Lock()
-				step.g.off += serversPage * step.delta
-				if step.g.off < 0 {
-					step.g.off = 0
-				}
-				if step.g.off >= len(step.g.profiles) {
-					step.g.off = ((len(step.g.profiles) - 1) / serversPage) * serversPage
-				}
-				groupOffset[step.g.key] = step.g.off
-				srvMu.Unlock()
-				refreshGroup(step.g)
-				syncUI()
-
-			case p := <-pickCh:
-				// Клик по слоту группы: сервер уже зафиксирован в момент клика.
-				if p.profID != "" {
-					selectProfCh <- p.profID
-				}
 
 			case profID := <-selectProfCh:
 				// За время подключения могли накопиться ещё клики — берём только
