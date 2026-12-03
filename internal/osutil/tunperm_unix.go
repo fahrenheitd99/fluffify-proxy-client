@@ -78,6 +78,16 @@ func XrayFileCaps(binPath string) bool {
 // передаёт их child-процессу (наследование при старте из system-юнита с
 // AmbientCapabilities или от root), либо у бинарника xray есть файловые
 // капы (setcap). Права доступа к файлу (chmod 777) на TUN не влияют.
+// coreInstallHint — подсказка, как приложение само поставит ядро: на Arch
+// с AUR-хелпером — пакет из AUR (обновляется с системой), без него —
+// скачивание релиза в юзер-каталог.
+func coreInstallHint() string {
+	if helper := AURHelper(); helper != "" {
+		return fmt.Sprintf("запусти приложение — оно поставит пакет xray из AUR через %s", helper)
+	}
+	return fmt.Sprintf("запусти приложение — оно скачает ядро само в %s (или поставь пакет xray из AUR: yay -S xray)", UserCoreDir())
+}
+
 func TUNStartupProblem(binPath string) string {
 	if HasTunPermission() || XrayFileCaps(binPath) {
 		return ""
@@ -87,7 +97,7 @@ func TUNStartupProblem(binPath string) string {
 		bin = ResolveBinary("xray")
 	}
 	if !filepath.IsAbs(bin) {
-		return fmt.Sprintf("ядро xray не найдено: поставь пакет xray (в Arch он есть только в AUR) или запусти приложение — оно скачает ядро само в %s", UserCoreDir())
+		return fmt.Sprintf("ядро xray не найдено: поставь пакет xray (в Arch он есть только в AUR) или %s", coreInstallHint())
 	}
 	return fmt.Sprintf(
 		"TUN недоступен: у демона нет CAP_NET_ADMIN и на ядре (%s) нет файловых кап. "+

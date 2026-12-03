@@ -21,6 +21,7 @@ import (
 	"xray-tui/internal/about"
 	"xray-tui/internal/autostart"
 	"xray-tui/internal/config"
+	"xray-tui/internal/devterm"
 	"xray-tui/internal/daemon"
 	"xray-tui/internal/generator"
 	"xray-tui/internal/geo"
@@ -211,11 +212,23 @@ func ensureCoreExtracted() error {
 
 // ensureCoreForUI подтягивает ядро до старта демона из интерактивной
 // команды (tui/open). Windows: встроенные файлы распаковываются тихо.
-// Linux: если системного xray нет, релиз Xray-core скачивается с GitHub —
-// с видимым прогрессом.
+// Linux: если системного xray нет — сначала ставим его из AUR через
+// системный хелпер (yay/paru/…), и лишь если хелпера нет — качаем релиз
+// с GitHub (из VM GitHub бывает недоступен — TLS handshake timeout).
 func ensureCoreForUI() error {
 	if runtime.GOOS == "windows" {
 		return ensureCoreExtracted()
+	}
+
+	if osutil.CorePath() == "" {
+		if err := ensureCoreViaAUR(); err != nil {
+			return err
+		}
+		if osutil.CorePath() != "" {
+			fmt.Printf("Ядро установлено: %s\n", osutil.CorePath())
+			return nil
+		}
+		// AUR-хелпера нет — единственный оставшийся путь: скачивание.
 	}
 
 	downloaded := false
@@ -230,6 +243,9 @@ func ensureCoreForUI() error {
 			about.XrayCoreVersion, formatBytes(done), formatBytes(total))
 	})
 	if err != nil {
+		if helper := osutil.AURHelper(); helper != "" {
+			return fmt.Errorf("не удалось подготовить ядро: %w — сеть до GitHub недоступна? поставь вручную: %s -S xray", err, helper)
+		}
 		return fmt.Errorf("не удалось подготовить ядро: %w", err)
 	}
 	if downloaded && dir != "" {
@@ -237,6 +253,41 @@ func ensureCoreForUI() error {
 		fmt.Printf("Ядро установлено в %s\n", dir)
 	}
 	return nil
+}
+
+// ensureCoreViaAUR ставит пакет xray из AUR через системный AUR-хелпер:
+// открывает интерактивный терминал (юзер вводит пароль sudo и видит сборку)
+// и ждёт появления ядра в системе. Если хелпера нет — ничего не делает
+// (дальше сработает скачивание с GitHub).
+func ensureCoreViaAUR() error {
+	helper := osutil.AURHelper()
+	if helper == "" {
+		return nil
+	}
+	fmt.Printf("Ядро xray не найдено: ставлю пакет из AUR через %s — откроется окно терминала, введи пароль.\n", helper)
+	// keepOpen: окно останется открытым — виден и ход сборки, и ошибка
+	// (например, юзер не в wheel).
+	if err := devterm.Terminal(helper+" -S --needed --noconfirm xray", true); err != nil {
+		return fmt.Errorf("не удалось открыть терминал для установки ядра: %w — поставь вручную: %s -S xray", err, helper)
+	}
+	fmt.Println("Жду установки ядра… (сборка из исходников может занять несколько минут)")
+	if !waitForCore(15 * time.Minute) {
+		return fmt.Errorf("ядро xray не появилось в системе — проверь окно установки (пароль sudo, группа wheel) или поставь вручную: %s -S xray", helper)
+	}
+	return nil
+}
+
+// waitForCore ждёт появления ядра: AUR-сборка xray (go build из исходников)
+// может занять несколько минут.
+func waitForCore(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if osutil.CorePath() != "" {
+			return true
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return false
 }
 
 func runUp(sock string, args []string) error {

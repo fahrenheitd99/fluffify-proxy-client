@@ -34,7 +34,7 @@ depends=('librsvg')
 # жёсткий depends сломал бы установку пакета (pacman не умеет AUR).
 # Клиент сам подтягивает релиз ядра с GitHub в ~/.local/share/fluffify/bin
 # при первом запуске; если системный xray установлен — использует его.
-optdepends=('xray: системное ядро Xray-core (иначе клиент скачает его сам при первом запуске)')
+optdepends=('xray: системное ядро Xray-core (иначе клиент поставит его сам: AUR-хелпер (yay/paru) или скачивание релиза)')
 makedepends=('go' 'git')
 provides=('fluffify' 'xray-tui')
 conflicts=('fluffify' 'xray-tui')
