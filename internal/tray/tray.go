@@ -199,12 +199,20 @@ func onReady(socketPath string) {
 			serverItems = append(serverItems, serverItem{item: parent})
 
 			off := groupOffset[key]
+			// На Windows системное меню само скроллится колёсиком (когда длиннее
+			// экрана) — отдаём полный список. В Linux (KDE) листаем страницами
+			// стрелками ▲/▼: прокрутка влезающего меню системной библиотекой
+			// не даётся.
+			paginate := runtime.GOOS != "windows"
+			if !paginate {
+				off = 0
+			}
 			if off < 0 || off >= len(profiles) {
 				off = 0
 				groupOffset[key] = 0
 			}
 			view := profiles[off:]
-			if len(view) > serversPage {
+			if paginate && len(view) > serversPage {
 				view = view[:serversPage]
 			}
 			for _, p := range view {
@@ -217,24 +225,22 @@ func onReady(socketPath string) {
 					}
 				}(p.ID, item.ClickedCh)
 			}
-			if off > 0 {
-				up := parent.AddSubMenuItem("↑ Назад",
-					fmt.Sprintf("страница %d из %d", off/serversPage+1, (len(profiles)+serversPage-1)/serversPage))
+			if paginate && off > 0 {
+				up := parent.AddSubMenuItem("▲", "листать вверх")
 				serverItems = append(serverItems, serverItem{item: up})
 				go func(k string, ch <-chan struct{}) {
 					for range ch {
-						serversNavCh <- "-|" + k
+						serversNavCh <- "-1|" + k
 					}
 				}(key, up.ClickedCh)
 			}
-			if off+len(view) < len(profiles) {
+			if paginate && off+len(view) < len(profiles) {
 				rest := len(profiles) - (off + len(view))
-				down := parent.AddSubMenuItem(fmt.Sprintf("↓ Ещё (%d)", rest),
-					"следующая страница серверов")
+				down := parent.AddSubMenuItem("▼", fmt.Sprintf("листать вниз (ещё %d)", rest))
 				serverItems = append(serverItems, serverItem{item: down})
 				go func(k string, ch <-chan struct{}) {
 					for range ch {
-						serversNavCh <- "+|" + k
+						serversNavCh <- "+1|" + k
 					}
 				}(key, down.ClickedCh)
 			}
