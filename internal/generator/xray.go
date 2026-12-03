@@ -95,11 +95,11 @@ func BuildForProfile(store *config.Store, prof *config.Profile) (*BuildResult, e
 	opts := OptionsFromStore(store)
 
 	var assetDir string
-	if store.Routing.Enabled && opts.RoutingProfile != nil {
+	if opts.RoutingProfile != nil {
 		dir := config.GeoProviderDir(opts.RoutingProfile.GeoProviderID)
 		if geo.Check(dir).Ready() {
 			assetDir = dir
-		} else if routingNeedsGeoDocs(opts.RoutingProfile) {
+		} else if store.Routing.Enabled && routingNeedsGeoDocs(opts.RoutingProfile) {
 			return nil, errors.New("геобазы не скачаны: открой профиль роутинга и скачай их (пункт «Файлы геобаз»)")
 		}
 	}
@@ -322,21 +322,29 @@ func PrepareRawJSON(raw []byte, opts Options) ([]byte, string, string, error) {
 
 	doc["inbounds"] = filtered
 
-	if opts.RoutingEnabled && opts.RoutingProfile != nil && opts.RoutingProfile.RawJSONMode != "off" {
-		// Нода из подписки может нести провайдерский routing с geosite:/geoip:
-		// и балансерами. Гео-условия без скачанных геобаз вырезаются, иначе
-		// ядро падает на старте; балансеры сохраняются и работают как задумано.
-		assets := geoAssetsFor(opts.RoutingProfile.GeoProviderID)
-		if routing, ok := doc["routing"].(map[string]any); ok {
-			if rules, ok := routing["rules"].([]any); ok {
-				routing["rules"] = stripUnresolvableGeoTokens(rules, assets)
-			}
-		}
-		applyRoutingToRaw(doc, opts.RoutingProfile)
-		// После наложения пользовательских правил часть балансеров провайдера
-		// может остаться без ссылок (например, при режиме replace).
-		pruneUnusedBalancers(doc)
+	// Санитайзер работает всегда, независимо от того, включил ли пользователь
+	// правила роутинга: raw JSON ноды из подписок несут провайдерский routing
+	// с geosite:/geoip: и балансерами. Без геобаз ядро падает на старте —
+	// гео-условия без файлов вырезаются; балансеры, на которые не ссылается
+	// ни одно правило, и их observatory-сателлиты тоже убираются. Условия с
+	// готовыми файлами сохраняются — такие ноды (в т.ч. балансеры) работают
+	// как задумано провайдером: ядру передаётся AssetDir с геобазами.
+	providerID := ""
+	if opts.RoutingProfile != nil {
+		providerID = opts.RoutingProfile.GeoProviderID
 	}
+	assets := geoAssetsFor(providerID)
+	if routing, ok := doc["routing"].(map[string]any); ok {
+		if rules, ok := routing["rules"].([]any); ok {
+			routing["rules"] = stripUnresolvableGeoTokens(rules, assets)
+		}
+	}
+	if opts.RoutingEnabled && opts.RoutingProfile != nil && opts.RoutingProfile.RawJSONMode != "off" {
+		applyRoutingToRaw(doc, opts.RoutingProfile)
+	}
+	// После наложения пользовательских правил часть балансеров провайдера
+	// может остаться без ссылок (например, при режиме replace).
+	pruneUnusedBalancers(doc)
 
 	if opts.TUN && opts.TUNAutoDNS {
 		ensureTUNDNS(doc, tunTag)
