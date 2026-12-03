@@ -19,7 +19,7 @@
 # состояние можно просто удалить, makepkg пересоздаст его из source.
 #
 pkgname=fluffify-git
-pkgver=r53.9f093df
+pkgver=r55.558fce3
 pkgrel=1
 pkgdesc="TUI-менеджер и трей-клиент для Xray-core"
 arch=('x86_64' 'aarch64')
