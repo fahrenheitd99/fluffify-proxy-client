@@ -626,8 +626,13 @@ func (m model) handleServersKey(key string) (tea.Model, tea.Cmd) {
 				m.clampTreeScroll()
 				return m, nil
 			}
+			if m.busy {
+				// Во время подключения/остановки жмём Enter впустую — иначе
+				// клики «залипали» и срабатывали один за другим после.
+				return m, nil
+			}
 			prof := m.store.Profiles[r.profileIdx]
-			if m.status != nil && m.status.Running && m.status.Profile == prof.Name {
+			if m.isProfileRunning(prof) {
 				return m.beginDisconnect()
 			}
 			return m.beginConnect(prof, "")
@@ -978,6 +983,19 @@ func animTickCmd(gen int) tea.Cmd {
 	})
 }
 
+// isProfileRunning — активный профиль демона совпал по ID (или по имени,
+// если демон не прислал ID): имена нод могут повторяться, а по имени
+// переключение «залипало» на дубле.
+func (m model) isProfileRunning(prof config.Profile) bool {
+	if m.status == nil || !m.status.Running {
+		return false
+	}
+	if m.status.ProfileID != "" {
+		return m.status.ProfileID == prof.ID
+	}
+	return m.status.Profile == prof.Name
+}
+
 func (m model) beginConnect(prof config.Profile, notice string) (tea.Model, tea.Cmd) {
 	// TUN в Windows возможен только у демона с правами администратора.
 	// Поднимаем его через UAC, если точно знаем, что он не поднят или упал:
@@ -1083,6 +1101,7 @@ func (m model) connectProfileCmd(prof config.Profile) tea.Cmd {
 
 		st, err := client.Start(ipc.StartRequest{
 			Profile:   prof.Name,
+			ProfileID: prof.ID,
 			Mode:      mode,
 			TUNName:   tunName,
 			SocksAddr: res.SocksAddr,

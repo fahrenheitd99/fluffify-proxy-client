@@ -137,8 +137,8 @@ func onReady(socketPath string) {
 	mStatus.Disable()
 
 	systray.AddSeparator()
-	mToggle := systray.AddMenuItem("Подключить", "Включить или выключить VPN")
-	mOpen := systray.AddMenuItem("Открыть Fluffify", "Открыть TUI в терминале")
+	mConnect := systray.AddMenuItem("Подключить", "Подключить активный сервер")
+	mStop := systray.AddMenuItem("Остановить", "Остановить VPN (ядро Xray)")
 	mReconnect := systray.AddMenuItem("Переподключить", "Перезапустить Xray с текущим конфигом")
 
 	mServers := systray.AddMenuItem("Серверы", "Выбрать и подключить ноду")
@@ -225,7 +225,7 @@ func onReady(socketPath string) {
 	}
 
 	// Подменю выбора профиля правил роутинга
-	mRouting := systray.AddMenuItem("Роутинг", "Выбрать профиль правил роутинга")
+	mRouting := systray.AddMenuItem("Профили правил", "Выбрать профиль правил роутинга")
 	selectRoutingCh := make(chan string, 4) // "" = выключить роутинг
 	mRoutingOff := mRouting.AddSubMenuItemCheckbox("Выкл (без правил)", "", false)
 	routingOffChecked := false
@@ -284,24 +284,25 @@ func onReady(socketPath string) {
 	}
 
 	systray.AddSeparator()
-	mMode := systray.AddMenuItem("Режим", "Переключить TUN / Proxy")
-	mModeTUN := mMode.AddSubMenuItemCheckbox("TUN", "Системный TUN", false)
-	mModeProxy := mMode.AddSubMenuItemCheckbox("Proxy", "Локальный SOCKS/HTTP", false)
-
+	// Отладка: выбор режима TUN/Proxy и перезапуск демона с правами.
+	mDebug := systray.AddMenuItem("Отладка", "Режим TUN/Proxy и демон с правами администратора")
+	mModeTUN := mDebug.AddSubMenuItemCheckbox("TUN", "Системный TUN", false)
+	mModeProxy := mDebug.AddSubMenuItemCheckbox("Proxy", "Локальный SOCKS/HTTP", false)
+	mDebug.AddSeparator()
 	// Перезапуск демона с правами администратора: в Windows без этого TUN
 	// не поднять (виртуальный адаптер создаёт только админ).
-	mElevate := systray.AddMenuItem("Демон от администратора",
+	mElevate := mDebug.AddSubMenuItem("Демон от администратора",
 		"Перезапустить демон с правами администратора — нужно для TUN (запрос UAC)")
 	elevateCh := make(chan error, 1)
 
 	systray.AddSeparator()
-	mQuit := systray.AddMenuItem("Выйти", "Остановить демон, Xray и закрыть Fluffify")
+	mOpen := systray.AddMenuItem("Открыть Fluffify", "Открыть TUI в терминале")
+	mQuit := systray.AddMenuItem("Выйти", "Остановить все процессы Fluffify и Xray и закрыть трей")
 
 	// Кэш состояния — шлём обновления в DBus только при реальных изменениях
 	lastIconState := "off"
 	lastTooltip := "Fluffify — отключено"
 	lastStatusTitle := "Отключено"
-	lastToggleTitle := "Подключить"
 	modeTUNChecked := false
 	modeProxyChecked := false
 
@@ -388,7 +389,11 @@ func onReady(socketPath string) {
 					continue
 				}
 				if st != nil && st.Running {
-					if si.name == st.Profile {
+					// Активный сервер сравниваем по ID; по имени — только если
+					// демон не прислал ID (имена нод могут повторяться, а по
+					// имени галочка «прыгала» на дубль).
+					if (st.ProfileID != "" && si.profID == st.ProfileID) ||
+						(st.ProfileID == "" && si.name == st.Profile) {
 						wantProf = si.profID
 						break
 					}
@@ -413,7 +418,7 @@ func onReady(socketPath string) {
 			}
 		}
 
-		var wantIcon, wantTooltip, wantStatus, wantToggle string
+		var wantIcon, wantTooltip, wantStatus string
 		switch {
 		case err != nil:
 			wantIcon = "err"
@@ -423,12 +428,10 @@ func onReady(socketPath string) {
 				wantTooltip = "Fluffify — нет связи с демоном"
 			}
 			wantStatus = "✕ Демон не запущен"
-			wantToggle = "Подключить"
 		case actionErr != "":
 			wantIcon = "err"
 			wantTooltip = "Fluffify — " + actionErr
 			wantStatus = "✕ Ошибка"
-			wantToggle = "Подключить"
 		case st != nil && st.Running:
 			name := uiutil.Display(st.Profile)
 			if name == "" {
@@ -438,12 +441,10 @@ func onReady(socketPath string) {
 			wantIcon = "on"
 			wantTooltip = fmt.Sprintf("Fluffify — %s (%s)", name, mode)
 			wantStatus = fmt.Sprintf("● %s (%s)", name, mode)
-			wantToggle = "Отключить"
 		default:
 			wantIcon = "off"
 			wantTooltip = "Fluffify — отключено"
 			wantStatus = "○ Отключено"
-			wantToggle = "Подключить"
 		}
 
 		if wantIcon != lastIconState {
@@ -464,10 +465,6 @@ func onReady(socketPath string) {
 		if wantStatus != lastStatusTitle {
 			lastStatusTitle = wantStatus
 			mStatus.SetTitle(wantStatus)
-		}
-		if wantToggle != lastToggleTitle {
-			lastToggleTitle = wantToggle
-			mToggle.SetTitle(wantToggle)
 		}
 	}
 
@@ -509,6 +506,7 @@ func onReady(socketPath string) {
 		}
 		_, err = client.Start(ipc.StartRequest{
 			Profile:   prof.Name,
+			ProfileID: prof.ID,
 			Mode:      store.Settings.Mode,
 			TUNName:   store.Settings.TUNInterface,
 			SocksAddr: res.SocksAddr,
@@ -586,17 +584,22 @@ func onReady(socketPath string) {
 			case <-ticker.C:
 				syncUI()
 
-			case <-mToggle.ClickedCh:
-				st, err := client.Status()
-				if err == nil && st != nil && st.Running {
+			case <-mConnect.ClickedCh:
+				// Активный сервер уже подключён — переподключим его (свежий
+				// конфиг), иначе просто подключим.
+				connectProfile(nil)
+				syncUI()
+
+			case <-mStop.ClickedCh:
+				// Остановить ядро; если демон не отвечает — ничего не трогаем:
+				// при выключенном VPN «Остановить» — но-оп, без ложной ошибки.
+				if st, err := client.Status(); err == nil && st != nil && st.Running {
 					if _, stopErr := client.Stop(); stopErr == nil {
 						applog.Event("disconnect via tray")
 						actionErr = ""
 					} else {
 						actionErr = stopErr.Error()
 					}
-				} else {
-					connectProfile(nil)
 				}
 				syncUI()
 
@@ -621,6 +624,17 @@ func onReady(socketPath string) {
 				syncUI()
 
 			case profID := <-selectProfCh:
+				// За время подключения могли накопиться ещё клики — берём только
+				// последний, иначе трей «догонял» старые выборы один за другим.
+				drainProf:
+					for {
+						select {
+						case next := <-selectProfCh:
+							profID = next
+						default:
+							break drainProf
+						}
+					}
 				// Список читаем заново: сервера могли добавить в TUI,
 				// пока трей работал.
 				if store, loadErr := config.Load(); loadErr == nil {
@@ -635,9 +649,27 @@ func onReady(socketPath string) {
 				syncUI()
 
 			case rpID := <-selectRoutingCh:
+			drainRouting:
+				for {
+					select {
+					case next := <-selectRoutingCh:
+						rpID = next
+					default:
+						break drainRouting
+					}
+				}
 				setRouting(rpID)
 
 			case rpID := <-selectRoutingProfCh:
+				drainRoutingProf:
+					for {
+						select {
+						case next := <-selectRoutingProfCh:
+							rpID = next
+						default:
+							break drainRoutingProf
+						}
+					}
 				// Профиль роутинга могли удалить/переименовать в TUI, пока
 				// трей работал — проверяем по ID из свежего store.
 				if store, loadErr := config.Load(); loadErr == nil {

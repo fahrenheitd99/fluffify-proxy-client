@@ -20,10 +20,14 @@ const defaultLogLimit = 200
 type Runner struct {
 	binPath string
 	onLog   func(line string)
+	// onExit вызывается в горутине cmd.Wait после установки running=false.
+	// crashed=true — ядро завершилось само (не по нашей Stop()).
+	onExit func(crashed bool)
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
 	running  bool
+	stoppedByRequest bool
 	done     chan struct{}
 	logs     []string
 	logLimit int
@@ -47,6 +51,7 @@ func (r *Runner) Start(configJSON []byte, assetDir string) error {
 	if r.running {
 		return errors.New("xray уже запущен")
 	}
+	r.stoppedByRequest = false
 
 	cmd := exec.Command(r.binPath, "run", "-c", "stdin:")
 	osutil.HideChildConsole(cmd)
@@ -102,9 +107,13 @@ func (r *Runner) Start(configJSON []byte, assetDir string) error {
 		r.mu.Lock()
 		r.running = false
 		r.cmd = nil
+		crashed := !r.stoppedByRequest
 		r.mu.Unlock()
-
 		close(done)
+
+		if cb := r.onExit; cb != nil {
+			cb(crashed)
+		}
 	}()
 
 	return nil
@@ -117,6 +126,7 @@ func (r *Runner) Stop() error {
 		r.mu.Unlock()
 		return nil
 	}
+	r.stoppedByRequest = true
 	proc := r.cmd.Process
 	done := r.done
 	r.mu.Unlock() // обязательно отпускаем мьютекс до ожидания done
@@ -155,6 +165,14 @@ func (r *Runner) Logs() []string {
 	out := make([]string, len(r.logs))
 	copy(out, r.logs)
 	return out
+}
+
+// SetOnExit регистрирует колбэк смерти ядра (crashed = завершился сам,
+// а не по Stop()). Вызывать до Start().
+func (r *Runner) SetOnExit(cb func(crashed bool)) {
+	r.mu.Lock()
+	r.onExit = cb
+	r.mu.Unlock()
 }
 
 func (r *Runner) appendLog(line string) {

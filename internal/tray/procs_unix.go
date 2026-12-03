@@ -12,8 +12,18 @@ import (
 	"xray-tui/internal/osutil"
 )
 
-// terminateSiblingProcs завершает остальные процессы этого бинарника:
-// ручной демон и открытые окна TUI.
+// killNames — имена образов, которые «Выйти» гасит целиком: приложение
+// (Fluffify и старое имя xray-tui) и ядро Xray. Демоны при SIGTERM
+// завершаются чисто и сами гасят своё ядро; прямой SIGTERM ядру — страховка
+// для сирот после жёстких убийств.
+var killNames = map[string]bool{
+	"fluffify":      true, "fluffify.exe": true,
+	"xray-tui":      true, "xray-tui.exe": true,
+	"xray":          true, "xray.exe":     true,
+}
+
+// terminateSiblingProcs завершает остальные процессы Fluffify (демон,
+// окна TUI) и ядро Xray.
 func terminateSiblingProcs() {
 	myPID := os.Getpid()
 	exe, _ := os.Executable()
@@ -39,15 +49,19 @@ func terminateSiblingProcs() {
 		matched := false
 		if target, err := os.Readlink(filepath.Join("/proc", e.Name(), "exe")); err == nil {
 			clean := strings.TrimSuffix(target, " (deleted)")
-			if (exe != "" && clean == exe) || filepath.Base(clean) == selfBase {
+			base := filepath.Base(clean)
+			if (exe != "" && clean == exe) || base == selfBase || killNames[base] {
 				matched = true
 			}
 		}
 		if !matched {
 			if raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline")); err == nil && len(raw) > 0 {
 				parts := strings.Split(string(raw), "\x00")
-				if len(parts) > 0 && filepath.Base(parts[0]) == selfBase {
-					matched = true
+				if len(parts) > 0 {
+					base := filepath.Base(parts[0])
+					if base == selfBase || killNames[base] {
+						matched = true
+					}
 				}
 			}
 		}

@@ -63,6 +63,7 @@ type Daemon struct {
 	mu            sync.Mutex
 	startedAt     time.Time
 	activeProfile string
+	activeProfileID string
 	socksAddr     string
 	httpAddr      string
 	mixed         bool
@@ -81,6 +82,9 @@ type Daemon struct {
 
 	subsMu sync.RWMutex
 	subs   map[chan string]struct{}
+	// crashRestarts — времена авто-перезапусков ядра после неожиданной смерти
+	// (не чаще 3 за 10 минут, чтобы не зациклиться на ломающем конфиге).
+	crashRestarts []time.Time
 	stopCh chan struct{}
 	quitCh chan struct{}
 	// quitOnce защищает от повторного закрытия quitCh.
@@ -101,6 +105,7 @@ func New(socketPath, xrayBin string) *Daemon {
 		elevated:   osutil.IsElevated(),
 	}
 	d.runner = core.NewRunner(xrayBin, d.broadcastLog)
+	d.runner.SetOnExit(d.coreDied)
 	return d
 }
 
@@ -207,6 +212,7 @@ func (d *Daemon) tryAutoConnect() {
 	d.mu.Lock()
 	d.startedAt = time.Now()
 	d.activeProfile = prof.Name
+	d.activeProfileID = prof.ID
 	d.socksAddr = res.SocksAddr
 	d.httpAddr = res.HTTPAddr
 	d.mixed = res.Mixed
@@ -243,6 +249,7 @@ func (d *Daemon) statusSnapshot() ipc.StatusResponse {
 	d.mu.Lock()
 	startedAt := d.startedAt
 	profile := d.activeProfile
+	profileID := d.activeProfileID
 	socksAddr := d.socksAddr
 	httpAddr := d.httpAddr
 	mixed := d.mixed
@@ -255,6 +262,7 @@ func (d *Daemon) statusSnapshot() ipc.StatusResponse {
 		TunReady: tunStartupProblem(d.xrayBin) == ""}
 	if running {
 		resp.Profile = profile
+		resp.ProfileID = profileID
 		resp.Mode = mode
 		resp.TUNName = tunName
 		resp.SocksAddr = socksAddr
@@ -389,6 +397,7 @@ func (d *Daemon) handleStart(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.startedAt = time.Now()
 	d.activeProfile = profile
+	d.activeProfileID = req.ProfileID
 	d.socksAddr = socksAddr
 	d.httpAddr = req.HTTPAddr
 	d.mixed = req.Mixed
@@ -408,6 +417,71 @@ func (d *Daemon) handleStop(w http.ResponseWriter, _ *http.Request) {
 	}
 	applog.Event("core stopped")
 	writeJSON(w, http.StatusOK, d.statusSnapshot())
+}
+
+// coreDied вызывается раннером, когда ядро завершилось само (не по Stop и
+// не при выключении демона). Чтобы инет не «отваливался» до ручного
+// вмешательства, перезапускаем ядро на последнем конфиге. Частые смерти
+// (конфиг ломает ядро) не зацикливаем: не чаще 3 попыток за 10 минут.
+func (d *Daemon) coreDied(crashed bool) {
+	if !crashed {
+		return
+	}
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
+
+	d.mu.Lock()
+	now := time.Now()
+	kept := d.crashRestarts[:0]
+	for _, t := range d.crashRestarts {
+		if now.Sub(t) < 10*time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	d.crashRestarts = kept
+	tooMany := len(kept) >= 3
+	if !tooMany {
+		d.crashRestarts = append(kept, now)
+	}
+	sinceStart := now.Sub(d.startedAt)
+	d.mu.Unlock()
+
+	applog.Fail("core exited unexpectedly", nil, "worked_for", sinceStart.String())
+	if tooMany {
+		applog.Fail("core restart skipped: слишком часто за 10 минут", nil)
+		return
+	}
+
+	time.Sleep(2 * time.Second)
+
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
+
+	d.mu.Lock()
+	cfg := append([]byte(nil), d.lastConfig...)
+	assetDir := d.lastAssetDir
+	on := d.devLog
+	d.mu.Unlock()
+	if len(cfg) == 0 {
+		return
+	}
+	if on {
+		cfg = patchLogLevel(cfg, "info")
+	}
+	if err := d.runner.Start(cfg, assetDir); err != nil {
+		applog.Fail("core restart failed", err)
+		return
+	}
+	d.mu.Lock()
+	d.startedAt = time.Now()
+	d.mu.Unlock()
+	applog.Event("core restarted after crash")
 }
 
 // handleQuit завершает работу самого демона: клиент сможет поднять его заново,

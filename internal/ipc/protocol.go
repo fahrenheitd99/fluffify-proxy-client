@@ -7,6 +7,7 @@ import (
 
 type StartRequest struct {
 	Profile   string          `json:"profile,omitempty"`
+	ProfileID string          `json:"profile_id,omitempty"`
 	Mode      string          `json:"mode,omitempty"`
 	TUNName   string          `json:"tun_name,omitempty"`
 	SocksAddr string          `json:"socks_addr,omitempty"`
@@ -20,6 +21,7 @@ type StartRequest struct {
 type StatusResponse struct {
 	Running   bool      `json:"running"`
 	Profile   string    `json:"profile,omitempty"`
+	ProfileID string    `json:"profile_id,omitempty"`
 	Mode      string    `json:"mode,omitempty"`
 	TUNName   string    `json:"tun_name,omitempty"`
 	SocksAddr string    `json:"socks_addr,omitempty"`
