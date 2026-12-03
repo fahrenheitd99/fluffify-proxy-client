@@ -49,7 +49,7 @@ func EnsureTUNReady(ctx context.Context, socketPath string) error {
 
 	if unitOK {
 		if !autostart.Start() {
-			return fmt.Errorf("демон fluffify-daemon@<user> не запустился — проверь, что твой пользователь в группе wheel")
+			return fmt.Errorf("демон %s не запустился: проверь членство пользователя в группе wheel", autostart.SystemUnitInstance())
 		}
 	} else {
 		// Файловые капы уже у ядра: хватит обычного демона без юнита.
@@ -78,7 +78,7 @@ func EnsureTUNReady(ctx context.Context, socketPath string) error {
 		return err
 	}
 	if !fresh.TunReady {
-		return fmt.Errorf("демон запущен, но прав на TUN по-прежнему недостаточно")
+		return fmt.Errorf("демон запущен, CAP_NET_ADMIN недоступен")
 	}
 	return nil
 }

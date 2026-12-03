@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -56,6 +57,35 @@ func systemUnitInstance() string {
 // systemctl-команд в UI.
 func SystemUnitInstance() string {
 	return systemUnitInstance()
+}
+
+// SystemDaemonHasCaps проверяет, что активный экземпляр system-юнита
+// реально имеет CAP_NET_ADMIN: MainPID юнита → /proc/<pid>/status.
+// IPC-поле tun_ready появляется только в новых версиях демона, а капы —
+// источник истины для прав TUN независимо от версии.
+func SystemDaemonHasCaps() bool {
+	if !SystemDaemonUnitAvailable() {
+		return false
+	}
+	out, err := exec.Command("systemctl", "show", "-p", "MainPID", "--value", systemUnitInstance()).Output()
+	if err != nil {
+		return false
+	}
+	pid := strings.TrimSpace(string(out))
+	if pid == "" || pid == "0" {
+		return false
+	}
+	data, err := os.ReadFile("/proc/" + pid + "/status")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "CapEff:"); ok {
+			mask, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			return err == nil && mask&(1<<12) != 0 // CAP_NET_ADMIN = 12
+		}
+	}
+	return false
 }
 
 // Enabled сообщает, обеспечен ли автозапуск демона. С system-юнитом демон

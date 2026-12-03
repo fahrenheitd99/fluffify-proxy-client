@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -446,13 +447,22 @@ func buildTUNSettings(opts Options) map[string]any {
 		"autoOutboundsInterface": "auto",
 	}
 	if opts.TUNAutoDNS {
-		s["autoSystemDnsToGateway"] = true
+		// Перехват системного DNS направлен на gateway TUN-интерфейса. На
+		// Linux это требует работающего systemd-resolved (resolvectl),
+		// которого нет на многих системах — ядро падает на старте, поэтому
+		// takeover включаем только на Windows. В Linux DNS-запросы доходят
+		// до TUN по default-маршруту и перехватываются правилом порта 53
+		// (ensureTUNDNS).
+		if runtime.GOOS == "windows" {
+			s["autoSystemDnsToGateway"] = true
+		}
 	}
 	return s
 }
 
-// ensureTUNDNS добавляет минимальный блок dns, dns-outbound и перехват порта 53 с TUN,
-// чтобы Xray не отклонял autoSystemDnsToGateway при старте.
+// ensureTUNDNS добавляет минимальный блок dns, dns-outbound и перехват порта 53 с TUN:
+// DNS-запросы, попавшие в TUN (в том числе от системного резолвера), идут
+// через DoH ядра, а не в туннель открытым текстом.
 // Серверы — DoH: шифрованные запросы даже в ветке direct; IP-адреса
 // (1.1.1.1, 8.8.8.8) — без bootstrap-цикла резолва доменов.
 func ensureTUNDNS(doc map[string]any, tunTag string) {

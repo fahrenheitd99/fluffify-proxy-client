@@ -3,21 +3,24 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"xray-tui/internal/autostart"
+	"xray-tui/internal/ipc"
 	"xray-tui/internal/osutil"
 )
 
-// runTUNSetup диагностирует TUN-окружение, а с --install чинит его сам:
+// runTUNSetup проверяет готовность TUN; с --install ставит system-юнит
+// демона (pkexec):
 //
-//	xray-tui tun-setup            — проверка: модуль tun, ядро, права
+//	xray-tui tun-setup            — диагностика
 //	xray-tui tun-setup --install  — установка system-юнита fluffify-daemon
-//	                                (pkexec, один запрос пароля)
 //
-// Без --install систему ничего не меняет — только печатает разовые команды.
+// Код выхода 1, если TUN не готов.
 func runTUNSetup(args []string) error {
 	install := false
 	for _, a := range args {
@@ -28,7 +31,7 @@ func runTUNSetup(args []string) error {
 
 	xrayPath := osutil.ResolveBinary("xray")
 	if !filepath.IsAbs(xrayPath) {
-		return fmt.Errorf("ядро xray не найдено: поставь пакет xray (в Arch он есть только в AUR) или запусти приложение — оно скачает ядро само в %s", osutil.UserCoreDir())
+		return fmt.Errorf("ядро xray не найдено: %s", osutil.CoreInstallHint())
 	}
 	if resolved, err := filepath.EvalSymlinks(xrayPath); err == nil {
 		if _, err := os.Stat(resolved); err == nil {
@@ -40,36 +43,44 @@ func runTUNSetup(args []string) error {
 		if err := autostart.InstallSystemDaemonUnit(); err != nil {
 			return err
 		}
-		fmt.Println("System-юнит fluffify-daemon@<user> установлен: демон получит")
-		fmt.Println("CAP_NET_ADMIN/CAP_NET_RAW, TUN и DNS заработают без setcap.")
-		fmt.Println("Перезапусти приложение — демон поднимется через юнит.")
+		fmt.Println("System-юнит fluffify-daemon@<uid> и polkit-правило установлены.")
+		fmt.Println("Демон запускается через юнит и получает CAP_NET_ADMIN/CAP_NET_RAW.")
 		return nil
 	}
 
 	var problems []string
+
+	// Демон отвечает — его готовность первична: юнит-демон имеет капы,
+	// которых нет у текущего CLI-процесса. tun_ready появляется только в
+	// новых версиях IPC, поэтому для старых демонов проверяем капы процесса
+	// напрямую (MainPID юнита → /proc).
+	if st, err := ipc.NewClient(ipc.DefaultSocketPath()).Status(); err == nil {
+		if st.TunReady || autostart.SystemDaemonHasCaps() {
+			fmt.Println("TUN готов.")
+			return nil
+		}
+		if autostart.SystemDaemonUnitAvailable() {
+			problems = append(problems, "демон запущен без CAP_NET_ADMIN: "+
+				"systemctl restart "+autostart.SystemUnitInstance())
+		}
+	}
+
 	if _, err := os.Stat("/sys/class/misc/tun"); err != nil {
-		problems = append(problems, "загрузить модуль ядра tun и включить его при старте системы:\n"+
-			"    sudo modprobe tun\n"+
-			"    echo tun | sudo tee /etc/modules-load.d/tun.conf")
+		problems = append(problems, "модуль ядра tun не загружен: "+
+			"sudo modprobe tun && echo tun | sudo tee /etc/modules-load.d/tun.conf")
 	}
 	if problem := osutil.TUNStartupProblem(xrayPath); problem != "" {
-		// TUNStartupProblem уже содержит полную инструкцию: юнит через
-		// «tun-setup --install» или setcap на бинарнике ядра.
-		problems = append(problems, problem)
+		if autostart.SystemDaemonUnitAvailable() {
+			// Юнит уже обеспечивает права демона — setcap и установка не нужны.
+			problems = append(problems, "демон не запущен: запусти приложение или systemctl start "+autostart.SystemUnitInstance())
+		} else {
+			problems = append(problems, problem)
+		}
 	}
 
 	if len(problems) == 0 {
-		if autostart.SystemDaemonUnitAvailable() {
-			fmt.Println("TUN готов: system-юнит fluffify-daemon установлен, модуль tun загружен.")
-		} else {
-			fmt.Printf("TUN готов: модуль tun загружен, права на %s есть.\n", xrayPath)
-		}
+		fmt.Println("TUN готов.")
 		return nil
 	}
-
-	fmt.Println("Для TUN нужно сделать разовые настройки системы (после этого перезапусти демон):")
-	for _, p := range problems {
-		fmt.Println("- " + p)
-	}
-	return nil
+	return errors.New("TUN не готов:\n- " + strings.Join(problems, "\n- "))
 }

@@ -431,7 +431,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pendingConnect != nil {
 			prof := *m.pendingConnect
 			m.pendingConnect = nil
-			return m.beginConnect(prof, "Демон с правами администратора — подключаюсь...")
+			return m.beginConnect(prof, "Демон с правами администратора, подключение…")
 		}
 		m.busy = false
 		m.notice = "Демон перезапущен с правами администратора"
@@ -443,17 +443,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.busy = false
 			m.connecting = false
 			m.pendingConnect = nil
-			m.notice = "Не удалось подготовить TUN: " + msg.err.Error()
+			m.notice = "Ошибка подготовки TUN: " + msg.err.Error()
 			m.noticeErr = true
 			return m, nil
 		}
 		if m.pendingConnect != nil {
 			prof := *m.pendingConnect
 			m.pendingConnect = nil
-			return m.beginConnect(prof, "Демон с правами TUN — подключаюсь...")
+			return m.beginConnect(prof, "Демон с правами TUN, подключение…")
 		}
 		m.busy = false
-		m.notice = "Демон переведён в режим с правами TUN"
+		m.notice = "Демон перезапущен с правами TUN"
 		m.noticeErr = false
 		return m, m.fetchStatusCmd()
 
@@ -1004,7 +1004,7 @@ func (m model) beginConnect(prof config.Profile, notice string) (tea.Model, tea.
 			pending := prof
 			m.pendingConnect = &pending
 			m.busy = true
-			m.notice = "TUN: поднимаю демона с правами (может быть запрошен пароль)…"
+			m.notice = "TUN: перезапуск демона с CAP_NET_ADMIN (возможен запрос пароля)…"
 			m.noticeErr = false
 			return m, ensureTUNDaemonCmd(m.sock)
 		}
