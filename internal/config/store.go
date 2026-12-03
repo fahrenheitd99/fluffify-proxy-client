@@ -356,7 +356,7 @@ func (s *Store) applyDefaults() {
 			ID:             NewID(),
 			Name:           "Основной",
 			DomainStrategy: "IPIfNonMatch",
-			RawJSONMode:    "prepend",
+			RawJSONMode:    "replace",
 			GeoProviderID:  s.Routing.GeoProviders[0].ID,
 			Rules:          DefaultRoutingRules(),
 		}
@@ -372,7 +372,7 @@ func (s *Store) applyDefaults() {
 			s.Routing.Profiles[i].DomainStrategy = "IPIfNonMatch"
 		}
 		if s.Routing.Profiles[i].RawJSONMode == "" {
-			s.Routing.Profiles[i].RawJSONMode = "prepend"
+			s.Routing.Profiles[i].RawJSONMode = "replace"
 		}
 		if s.FindGeoProvider(s.Routing.Profiles[i].GeoProviderID) == nil && len(s.Routing.GeoProviders) > 0 {
 			s.Routing.Profiles[i].GeoProviderID = s.Routing.GeoProviders[0].ID

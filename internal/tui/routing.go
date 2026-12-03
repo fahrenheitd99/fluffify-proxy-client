@@ -510,7 +510,7 @@ func (m model) handleProfileFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			ID:             config.NewID(),
 			Name:           name,
 			DomainStrategy: "IPIfNonMatch",
-			RawJSONMode:    "prepend",
+			RawJSONMode:    "replace",
 			GeoProviderID:  defGeo,
 			// Новый профиль создаётся пустым: дефолтные правила — только у
 			// встроенного «Основного». Наполнить можно вручную, «i» или JSON.
@@ -1337,7 +1337,7 @@ func (m model) commitJSONImport() model {
 			ID:             config.NewID(),
 			Name:           name,
 			DomainStrategy: "IPIfNonMatch",
-			RawJSONMode:    "prepend",
+			RawJSONMode:    "replace",
 			GeoProviderID:  defGeo,
 			Rules:          rules,
 		}

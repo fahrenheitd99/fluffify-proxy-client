@@ -75,22 +75,15 @@ func OptionsFromStore(store *config.Store) Options {
 	}
 }
 
-// routingNeedsGeoDocs сообщает, ссылается ли профиль на категории geosite/geoip,
-// для которых нужны файлы геобаз. Категория «private» встроена в Xray и файлов
-// не требует, поэтому с ней сборка конфига не блокируется.
+// routingNeedsGeoDocs сообщает, ссылается ли профиль на категории geosite/geoip.
+// Для любой категории (включая private) ядро требует файл геобаз и без него
+// падает на старте, поэтому сборка блокируется с понятной ошибкой.
 func routingNeedsGeoDocs(rp *config.RoutingProfile) bool {
 	for _, rule := range rp.Rules {
 		for _, list := range [][]string{rule.Domains, rule.IPs} {
 			for _, value := range list {
-				prefix, category, ok := strings.Cut(value, ":")
-				if !ok {
-					continue
-				}
-				switch strings.ToLower(prefix) {
-				case "geosite", "geoip":
-					if !strings.EqualFold(category, "private") {
-						return true
-					}
+				if geoTokenKind(value) != "" {
+					return true
 				}
 			}
 		}
@@ -330,7 +323,19 @@ func PrepareRawJSON(raw []byte, opts Options) ([]byte, string, string, error) {
 	doc["inbounds"] = filtered
 
 	if opts.RoutingEnabled && opts.RoutingProfile != nil && opts.RoutingProfile.RawJSONMode != "off" {
+		// Нода из подписки может нести провайдерский routing с geosite:/geoip:
+		// и балансерами. Гео-условия без скачанных геобаз вырезаются, иначе
+		// ядро падает на старте; балансеры сохраняются и работают как задумано.
+		assets := geoAssetsFor(opts.RoutingProfile.GeoProviderID)
+		if routing, ok := doc["routing"].(map[string]any); ok {
+			if rules, ok := routing["rules"].([]any); ok {
+				routing["rules"] = stripUnresolvableGeoTokens(rules, assets)
+			}
+		}
 		applyRoutingToRaw(doc, opts.RoutingProfile)
+		// После наложения пользовательских правил часть балансеров провайдера
+		// может остаться без ссылок (например, при режиме replace).
+		pruneUnusedBalancers(doc)
 	}
 
 	if opts.TUN && opts.TUNAutoDNS {

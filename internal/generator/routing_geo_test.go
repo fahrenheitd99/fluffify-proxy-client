@@ -8,14 +8,15 @@ import (
 )
 
 func TestRoutingNeedsGeoDocs(t *testing.T) {
-	builtin := &config.RoutingProfile{
+	// Ядро требует файлы геобаз для любой категории geosite/geoip,
+	// включая private (в Xray v26 встроенных списков нет).
+	private := &config.RoutingProfile{
 		Rules: []config.RoutingRule{
 			{Name: "private", Domains: []string{"geosite:private"}, IPs: []string{"geoip:private"}},
-			{Name: "direct", Domains: []string{"example.com", "regexp:.*\\.local$"}},
 		},
 	}
-	if routingNeedsGeoDocs(builtin) {
-		t.Fatal("встроенные категории private не требуют геобаз")
+	if !routingNeedsGeoDocs(private) {
+		t.Fatal("geosite:private/geoip:private требуют файлы геобаз")
 	}
 
 	needsDocs := &config.RoutingProfile{
@@ -33,8 +34,8 @@ func TestRoutingNeedsGeoDocs(t *testing.T) {
 	}
 }
 
-// Без скачанных геобаз сборка конфига с geosite:cn должна падать понятно,
-// а со встроенной категорией private — работать (файлы не нужны).
+// Без скачанных геобаз сборка конфига с geosite:cn должна падать понятно
+// (файлы нужны ядру даже для private).
 func TestBuildForProfileGeoDocsRequirement(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
@@ -67,9 +68,9 @@ func TestBuildForProfileGeoDocsRequirement(t *testing.T) {
 	}
 
 	store.Routing.Profiles[0].Rules = []config.RoutingRule{
-		{Name: "private", Domains: []string{"geosite:private"}, IPs: []string{"geoip:private"}, Outbound: "direct", Enabled: true},
+		{Name: "plain", Domains: []string{"example.com"}, IPs: []string{"192.168.1.0/24"}, Outbound: "direct", Enabled: true},
 	}
 	if _, err := BuildForProfile(store, &store.Profiles[0]); err != nil {
-		t.Fatalf("встроенная категория private не должна требовать геобаз: %v", err)
+		t.Fatalf("правила без гео-ссылок не должны требовать геобаз: %v", err)
 	}
 }
