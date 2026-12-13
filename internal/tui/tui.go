@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -102,6 +103,11 @@ type subSyncDoneMsg struct {
 }
 
 type elevateDoneMsg struct{ err error }
+
+type outboundEditorDoneMsg struct {
+	path string
+	err  error
+}
 
 // tunFixDoneMsg — результат приведения демона к TUN-готовности (Linux).
 type tunFixDoneMsg struct{ err error }
@@ -349,6 +355,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pings[msg.profileID] = pingState{done: true, subMs: subMs, ms: ms}
 		}
 		m.clampTreeScroll()
+		return m, nil
+
+	case outboundEditorDoneMsg:
+		if msg.err != nil {
+			m.notice = "Редактор не открыт: " + msg.err.Error()
+			m.noticeErr = true
+			return m, nil
+		}
+		m.notice = "JSON открыт во внешнем редакторе: " + msg.path
+		m.noticeErr = false
 		return m, nil
 
 	case subSyncDoneMsg:
@@ -636,6 +652,14 @@ func (m model) handleServersKey(key string) (tea.Model, tea.Cmd) {
 				return m.beginDisconnect()
 			}
 			return m.beginConnect(prof, "")
+		}
+	case "ctrl+e":
+		if len(rows) > 0 && m.cursor < len(rows) {
+			r := rows[m.cursor]
+			if !r.isHeader {
+				prof := m.store.Profiles[r.profileIdx]
+				return m, m.openOutboundEditorCmd(prof)
+			}
 		}
 	case "p":
 		if len(rows) > 0 && m.cursor < len(rows) {
@@ -1050,6 +1074,35 @@ func (m model) beginDisconnect() (tea.Model, tea.Cmd) {
 	m.notice = ""
 	m.noticeErr = false
 	return m, tea.Batch(m.stopCmd(), animTickCmd(m.animGen))
+}
+
+// openOutboundEditorCmd — записывает JSON выбранного профиля во временный
+// файл (raw-профиль — весь исходный конфиг с балансерами/observatory,
+// URI — outbound сервера) и открывает его внешним редактором (detached):
+// TUI продолжает работать, пока редактор открыт.
+func (m model) openOutboundEditorCmd(prof config.Profile) tea.Cmd {
+	name := prof.Name
+	return func() tea.Msg {
+		out, err := generator.DumpProfileJSON(&prof)
+		if err != nil {
+			return outboundEditorDoneMsg{err: err}
+		}
+		f, err := os.CreateTemp("", "fluffify-node-*.json")
+		if err != nil {
+			return outboundEditorDoneMsg{err: err}
+		}
+		if _, err := f.Write(out); err != nil {
+			f.Close()
+			return outboundEditorDoneMsg{err: err}
+		}
+		if err := f.Close(); err != nil {
+			return outboundEditorDoneMsg{err: err}
+		}
+		if err := osutil.OpenInEditor(f.Name()); err != nil {
+			return outboundEditorDoneMsg{err: err}
+		}
+		return outboundEditorDoneMsg{path: f.Name() + " (" + name + ")"}
+	}
 }
 
 func elevateDaemonCmd(sock string) tea.Cmd {
