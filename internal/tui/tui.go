@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"xray-tui/internal/apperr"
 	"xray-tui/internal/applog"
 	"xray-tui/internal/autostart"
 	"xray-tui/internal/config"
@@ -144,7 +145,7 @@ type model struct {
 	netSpeed  netSpeedState
 	daemonErr string
 	notice    string
-	noticeErr bool
+	noticeErr *apperr.Err
 	busy      bool
 
 	// Анимация кнопки подключения
@@ -316,8 +317,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pendingReveal = false
 			m.revealStep = 0
 			m.hideStep = 0
-			m.notice = msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("daemon", "connect_failed", msg.err)
 		} else {
 			m.daemonErr = ""
 			if msg.status != nil {
@@ -327,7 +327,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.store.Settings.ActiveProfileID = msg.profileID
 			}
 			m.notice = msg.notice
-			m.noticeErr = false
+			m.noticeErr = nil
 			if wasConnecting {
 				m.hideStep = 0
 				m.animGen++
@@ -359,25 +359,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case outboundEditorDoneMsg:
 		if msg.err != nil {
-			m.notice = "Редактор не открыт: " + msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "editor_open", msg.err)
 			return m, nil
 		}
 		m.notice = "JSON открыт во внешнем редакторе: " + msg.path
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, nil
 
 	case subSyncDoneMsg:
 		m.busy = false
 		if msg.err != nil {
-			m.notice = msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("sub", "sync_failed", msg.err)
 		} else {
 			if msg.store != nil {
 				m.store = msg.store
 			}
 			m.notice = msg.notice
-			m.noticeErr = false
+			m.noticeErr = nil
 			m.clampTreeScroll()
 			if m.subCursor >= len(m.store.Subscriptions) && len(m.store.Subscriptions) > 0 {
 				m.subCursor = len(m.store.Subscriptions) - 1
@@ -388,11 +386,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case geoDownloadDoneMsg:
 		m.busy = false
 		if msg.err != nil {
-			m.notice = "Ошибка геобаз: " + msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("config", "geo_download", msg.err)
 		} else {
 			m.notice = fmt.Sprintf("Геобазы %s скачаны (%s)", msg.providerName, formatBytesShort(msg.status.TotalBytes))
-			m.noticeErr = false
+			m.noticeErr = nil
 			// Если прокси уже работает с роутингом — пересобираем конфиг,
 			// чтобы новые геобазы подхватились сразу.
 			if m.store.Routing.Enabled {
@@ -403,14 +400,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case devStatusMsg:
 		if msg.err != nil {
-			m.notice = "Демон недоступен: " + msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ipc", "unreachable", msg.err)
 			return m, nil
 		}
 		m.devStatus = msg.st
 		if msg.report && msg.st != nil {
 			m.notice = devStatusLine(msg.st)
-			m.noticeErr = false
+			m.noticeErr = nil
 		}
 		return m, nil
 
@@ -421,18 +417,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case devFileDoneMsg:
 		m.busy = false
 		if msg.err != nil {
-			m.notice = msg.title + ": " + msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "dev_file", msg.err, msg.title)
 			return m, nil
 		}
 		if err := devterm.ViewFile(msg.path); err != nil {
-			m.notice = msg.title + ": не удалось открыть: " + err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "dev_view", err, msg.title)
 			return m, nil
 		}
 		applog.Event("report opened", "title", msg.title, "path", msg.path)
 		m.notice = msg.title + ": сохранено в " + msg.path
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, nil
 
 	case elevateDoneMsg:
@@ -440,8 +434,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.busy = false
 			m.connecting = false
 			m.pendingConnect = nil
-			m.notice = "Не удалось получить права администратора: " + msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("daemon", "elevate_denied", msg.err)
 			return m, nil
 		}
 		if m.pendingConnect != nil {
@@ -451,7 +444,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.busy = false
 		m.notice = "Демон перезапущен с правами администратора"
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, m.fetchStatusCmd()
 
 	case tunFixDoneMsg:
@@ -459,8 +452,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.busy = false
 			m.connecting = false
 			m.pendingConnect = nil
-			m.notice = "Ошибка подготовки TUN: " + msg.err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("tun", "prepare_failed", msg.err)
 			return m, nil
 		}
 		if m.pendingConnect != nil {
@@ -470,7 +462,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.busy = false
 		m.notice = "Демон перезапущен с правами TUN"
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, m.fetchStatusCmd()
 
 	case tea.KeyMsg:
@@ -679,17 +671,17 @@ func (m model) handleServersKey(key string) (tea.Model, tea.Cmd) {
 			if r.subIdx >= 0 && r.subIdx < len(m.store.Subscriptions) {
 				m.busy = true
 				m.notice = "Обновляю: " + m.store.Subscriptions[r.subIdx].Name
-				m.noticeErr = false
+				m.noticeErr = nil
 				return m, m.syncSubsCmd(r.subIdx)
 			}
 			m.notice = "Локальные профили не привязаны к подписке"
-			m.noticeErr = false
+			m.noticeErr = nil
 		}
 	case "U":
 		if !m.busy && len(m.store.Subscriptions) > 0 {
 			m.busy = true
 			m.notice = "Обновляю все подписки..."
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, m.syncSubsCmd(-1)
 		}
 	}
@@ -760,7 +752,7 @@ func (m model) runBatchPing(targets []config.Profile) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.pingProfileCmd(prof, sem))
 	}
 	m.notice = fmt.Sprintf("Пингую %d серверов (%s)...", len(targets), pingModeLabel(m.store.Settings.PingMode))
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, tea.Batch(cmds...)
 }
 
@@ -781,7 +773,7 @@ func (m model) handleSubsKey(key string) (tea.Model, tea.Cmd) {
 		if !m.busy && len(m.store.Subscriptions) > 0 && m.subCursor < len(m.store.Subscriptions) {
 			m.busy = true
 			m.notice = "Обновляю: " + m.store.Subscriptions[m.subCursor].Name
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, m.syncSubsCmd(m.subCursor)
 		}
 	case "d":
@@ -792,7 +784,7 @@ func (m model) handleSubsKey(key string) (tea.Model, tea.Cmd) {
 		if !m.busy && len(m.store.Subscriptions) > 0 {
 			m.busy = true
 			m.notice = "Обновляю все подписки..."
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, m.syncSubsCmd(-1)
 		}
 	}
@@ -882,8 +874,7 @@ func (m model) handleSubFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if m.subForm.step < 2 {
 			if m.subForm.step == 0 && strings.TrimSpace(m.subForm.url) == "" {
-				m.notice = "Введи URL подписки"
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "form_url", nil)
 				return m, nil
 			}
 			m.subForm.step++
@@ -985,8 +976,7 @@ func (m model) toggleConnection() (tea.Model, tea.Cmd) {
 	}
 
 	if prof == nil {
-		m.notice = "Нет серверов — нажми 'a' чтобы добавить подписку"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "empty_servers", nil)
 		return m, nil
 	}
 
@@ -1031,7 +1021,7 @@ func (m model) beginConnect(prof config.Profile, notice string) (tea.Model, tea.
 			m.pendingConnect = &pending
 			m.busy = true
 			m.notice = "TUN: подтверди запрос прав администратора (UAC)"
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, elevateDaemonCmd(m.sock)
 		}
 	}
@@ -1047,7 +1037,7 @@ func (m model) beginConnect(prof config.Profile, notice string) (tea.Model, tea.
 			m.pendingConnect = &pending
 			m.busy = true
 			m.notice = "TUN: перезапуск демона с CAP_NET_ADMIN (возможен запрос пароля)…"
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, ensureTUNDaemonCmd(m.sock)
 		}
 	}
@@ -1060,7 +1050,7 @@ func (m model) beginConnect(prof config.Profile, notice string) (tea.Model, tea.
 	m.hideStep = 0
 	m.pendingReveal = false
 	m.notice = notice
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, tea.Batch(m.connectProfileCmd(prof), animTickCmd(m.animGen))
 }
 
@@ -1072,7 +1062,7 @@ func (m model) beginDisconnect() (tea.Model, tea.Cmd) {
 	m.animGen++
 	m.hideStep = 1
 	m.notice = ""
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, tea.Batch(m.stopCmd(), animTickCmd(m.animGen))
 }
 
@@ -2113,9 +2103,11 @@ func (m model) renderFooter(w int) string {
 		bottomLine = clipLine(" "+styleMuted.Render(help), w)
 	}
 
-	// Строку notice над футером убрали по решению пользователя: сообщения о
-	// действиях (и ошибках) там больше не выводятся вообще. Механизм m.notice
-	// остаётся в коде (установки в Update/cmd), но нигде не рендерится.
+	// Строка над футером рендерится только для ошибок (apperr, SevErr);
+	// info-сообщения не показываются по решению пользователя.
+	if m.noticeErr != nil {
+		return sep + "\n" + clipLine(" "+styleRed.Render(uiutil.Display(m.noticeErr.User())), w) + "\n" + bottomLine
+	}
 	return sep + "\n" + bottomLine
 }
 
@@ -2128,7 +2120,9 @@ func (m model) listHeight() int {
 	}
 	headerRows := len(m.headerNameLines(w)) + 2
 	reserved := headerRows + 5 + m.breadcrumbHeight(w) // +2 рамка шапки +1 вкладки +2 футер + путь
-	// Строку notice над футером больше не рендерим — резерва под неё нет.
+	if m.noticeErr != nil {
+		reserved++ // строка ошибки над футером
+	}
 	if m.tab == tabServers && (m.searching || m.filter != "") {
 		reserved++
 	}

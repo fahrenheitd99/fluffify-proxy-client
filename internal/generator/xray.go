@@ -100,7 +100,7 @@ func BuildForProfile(store *config.Store, prof *config.Profile) (*BuildResult, e
 		if geo.Check(dir).Ready() {
 			assetDir = dir
 		} else if routingNeedsGeoDocs(opts.RoutingProfile) {
-			return nil, errors.New("геобазы не скачаны: открой профиль роутинга и скачай их (пункт «Файлы геобаз»)")
+			return nil, errors.New("геобазы не скачаны (профиль роутинга требует файлы геобаз)")
 		}
 	}
 

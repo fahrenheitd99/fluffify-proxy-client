@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"xray-tui/internal/apperr"
 	"xray-tui/internal/config"
 	"xray-tui/internal/geo"
 	"xray-tui/internal/parser"
@@ -138,11 +139,10 @@ func (m model) handleProfilesListKey(key string) (tea.Model, tea.Cmd) {
 		if idx >= 0 && idx < len(m.store.Routing.Profiles) {
 			path, err := exportProfileRulesJSON(m.store.Routing.Profiles[idx])
 			if err != nil {
-				m.notice = "Ошибка экспорта: " + err.Error()
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "export_failed", err)
 			} else {
 				m.notice = "Экспорт: " + shortHomePath(path)
-				m.noticeErr = false
+				m.noticeErr = nil
 			}
 		}
 	case "down", "j":
@@ -183,8 +183,7 @@ func (m model) handleProfilesListKey(key string) (tea.Model, tea.Cmd) {
 		idx := m.routingCursor - 2
 		if idx >= 0 && idx < len(m.store.Routing.Profiles) {
 			if len(m.store.Routing.Profiles) <= 1 {
-				m.notice = "Нельзя удалить последний профиль"
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "delete_last_profile", nil)
 				return m, nil
 			}
 			removed := m.store.Routing.Profiles[idx]
@@ -232,11 +231,10 @@ func (m model) handleProfileEditKey(key string) (tea.Model, tea.Cmd) {
 	case "E":
 		path, err := exportProfileRulesJSON(*rp)
 		if err != nil {
-			m.notice = "Ошибка экспорта: " + err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "export_failed", err)
 		} else {
 			m.notice = "Экспорт: " + shortHomePath(path)
-			m.noticeErr = false
+			m.noticeErr = nil
 		}
 	case "g":
 		m.routingView = routingProviders
@@ -367,7 +365,7 @@ func (m model) handleProfileHeaderAction(rp *config.RoutingProfile, key string) 
 			if prov := m.store.FindGeoProvider(rp.GeoProviderID); prov != nil && !m.busy {
 				m.busy = true
 				m.notice = "Скачиваю геобазы (" + prov.Name + ")..."
-				m.noticeErr = false
+				m.noticeErr = nil
 				return m, downloadGeoCmd(*prov)
 			}
 		}
@@ -457,15 +455,14 @@ func (m model) handleProvidersKey(key string) (tea.Model, tea.Cmd) {
 			prov := m.store.Routing.GeoProviders[m.routingProvCursor]
 			m.busy = true
 			m.notice = "Скачиваю геобазы (" + prov.Name + ")..."
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, downloadGeoCmd(prov)
 		}
 	case "a":
 		m.providerForm = providerFormState{active: true}
 	case "d", "x":
 		if n <= 1 {
-			m.notice = "Нельзя удалить последнего провайдера"
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "delete_last_provider", nil)
 			return m, nil
 		}
 		if m.routingProvCursor >= 0 && m.routingProvCursor < n {
@@ -482,7 +479,7 @@ func (m model) handleProvidersKey(key string) (tea.Model, tea.Cmd) {
 			}
 			_ = m.store.Save()
 			m.notice = "Удалён провайдер: " + removed.Name
-			m.noticeErr = false
+			m.noticeErr = nil
 		}
 	}
 	return m, nil
@@ -498,8 +495,7 @@ func (m model) handleProfileFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		name := strings.TrimSpace(m.profileForm.name)
 		if name == "" {
-			m.notice = "Введи название профиля"
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "form_name", nil)
 			return m, nil
 		}
 		defGeo := config.DefaultGeoProviderID
@@ -523,7 +519,7 @@ func (m model) handleProfileFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.routingRuleCursor = 0
 		m.routingView = routingProfileEdit
 		m.notice = "Создан профиль: " + name
-		m.noticeErr = false
+		m.noticeErr = nil
 	case "backspace":
 		m.profileForm.name = trimLastRune(m.profileForm.name)
 	default:
@@ -556,8 +552,7 @@ func (m model) handleProviderFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		siteURL := strings.TrimSpace(m.providerForm.geositeURL)
 		ipURL := strings.TrimSpace(m.providerForm.geoipURL)
 		if name == "" || siteURL == "" || ipURL == "" {
-			m.notice = "Заполни имя и обе ссылки (.dat)"
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "form_provider", nil)
 			return m, nil
 		}
 		prov := config.GeoProvider{
@@ -571,7 +566,7 @@ func (m model) handleProviderFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.providerForm = providerFormState{}
 		m.routingProvCursor = len(m.store.Routing.GeoProviders) - 1
 		m.notice = "Добавлен провайдер: " + name + " (Enter — скачать)"
-		m.noticeErr = false
+		m.noticeErr = nil
 	case "backspace":
 		switch m.providerForm.step {
 		case 0:
@@ -629,8 +624,7 @@ func (m model) handleRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			// JSON поле значений можно пропустить целиком.
 			if m.ruleForm.step == valueStep && strings.TrimSpace(m.ruleForm.value) == "" &&
 				strings.TrimSpace(m.ruleForm.jsonRules) == "" {
-				m.notice = "Введи хотя бы одно значение"
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "form_value", nil)
 				return m, nil
 			}
 			m.ruleForm.step++
@@ -701,8 +695,7 @@ func (m model) commitRuleForm() model {
 		}
 	}
 	if len(vals) == 0 {
-		m.notice = "Значение не может быть пустым"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_value", nil)
 		return m
 	}
 
@@ -755,8 +748,7 @@ func (m model) commitRuleForm() model {
 			}
 		}
 		if len(attrs) == 0 {
-			m.notice = "Для attrs используй формат ключ=значение"
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ui", "form_attrs", nil)
 			return m
 		}
 		rule.Attrs = attrs
@@ -782,12 +774,12 @@ func (m model) applyRoutingNow() (tea.Model, tea.Cmd) {
 		if active := m.store.ActiveProfile(); active != nil {
 			m.busy = true
 			m.notice = "Применяю роутинг..."
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, m.connectProfileCmd(*active)
 		}
 	}
 	m.notice = "Сохранено (применится при подключении)"
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, nil
 }
 
@@ -798,7 +790,7 @@ func (m model) applyRoutingNowKeep() (tea.Model, tea.Cmd) {
 		if active := m.store.ActiveProfile(); active != nil {
 			m.busy = true
 			m.notice += " · применяю..."
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, m.connectProfileCmd(*active)
 		}
 	}
@@ -813,8 +805,7 @@ func (m model) commitRuleFormJSON() model {
 	rules, err := parseExternalRulesJSON(m.ruleForm.jsonRules)
 	if err != nil {
 		// Форма остаётся открытой: можно поправить вставку и сохранить снова.
-		m.notice = err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("parse", "json_invalid", err)
 		return m
 	}
 	rp.Rules = append(rp.Rules, rules...)
@@ -827,7 +818,7 @@ func (m model) commitRuleFormJSON() model {
 
 func (m model) commitRuleFormApplied() (tea.Model, tea.Cmd) {
 	m = m.commitRuleForm()
-	if m.noticeErr {
+	if m.noticeErr != nil {
 		return m, nil
 	}
 	return m.applyRoutingNowKeep()
@@ -839,7 +830,7 @@ func (m *model) setRoutingNotice(base string) {
 	} else {
 		m.notice = base
 	}
-	m.noticeErr = false
+	m.noticeErr = nil
 }
 
 func downloadGeoCmd(prov config.GeoProvider) tea.Cmd {
@@ -1319,8 +1310,7 @@ func (m model) handleJSONImportFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m model) commitJSONImport() model {
 	rules, err := parseExternalRulesJSON(m.jsonImportForm.input)
 	if err != nil {
-		m.notice = err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("parse", "json_invalid", err)
 		return m
 	}
 

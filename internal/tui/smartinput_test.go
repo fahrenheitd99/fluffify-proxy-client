@@ -62,7 +62,7 @@ func TestApplySmartInputUnknown(t *testing.T) {
 	m := newSmartInputModel(t)
 	out, _ := m.applySmartInput("совсем не ссылка")
 	got := out.(model)
-	if !got.noticeErr || got.notice == "" {
+	if got.noticeErr == nil {
 		t.Fatal("на непонятный ввод должна быть внятная ошибка")
 	}
 	if len(got.store.Profiles) != 0 || len(got.store.Subscriptions) != 0 {

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"xray-tui/internal/about"
+	"xray-tui/internal/apperr"
 	"xray-tui/internal/applog"
 	"xray-tui/internal/autostart"
 	"xray-tui/internal/config"
@@ -107,7 +108,7 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.store.Settings.PingMode = cycleString(modes, m.store.Settings.PingMode, rev)
 			_ = m.store.Save()
 			m.notice = "Тип пинга: " + pingModeLabel(m.store.Settings.PingMode)
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 2: // Правила роутинга
 			if isAction || key == "right" || key == "l" {
@@ -166,44 +167,43 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.store.Settings.AutoSortPing = !m.store.Settings.AutoSortPing
 			_ = m.store.Save()
 			m.notice = "Сортировка по пингу: " + onOffLabel(m.store.Settings.AutoSortPing)
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 12: // URL для via proxy HEAD
 			m.store.Settings.PingURL = cycleString(config.PresetPingURLs, m.store.Settings.PingURL, rev)
 			_ = m.store.Save()
 			m.notice = "URL пинга: " + shortPingURL(m.store.Settings.PingURL)
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 13: // Автозапуск при старте системы
 			target := !m.autostartEnabled
 			if err := autostart.Set(target); err != nil {
-				m.notice = "Ошибка автозапуска: " + err.Error()
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "autostart_failed", err)
 			} else {
 				m.autostartEnabled = target
 				m.notice = "Автозапуск системы: " + onOffLabel(target)
-				m.noticeErr = false
+				m.noticeErr = nil
 			}
 
 		case 14: // Автоподключение при старте демона
 			m.store.Settings.AutoConnect = !m.store.Settings.AutoConnect
 			_ = m.store.Save()
 			m.notice = "Автоподключение: " + onOffLabel(m.store.Settings.AutoConnect)
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 15: // Тема оформления
 			m.store.Settings.Theme = cycleString(themeOrder, m.store.Settings.Theme, rev)
 			applyTheme(m.store.Settings.Theme, m.store.Settings.AccentColor)
 			_ = m.store.Save()
 			m.notice = ""
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 16: // Акцентный цвет
 			m.store.Settings.AccentColor = cycleString(accentOrder, m.store.Settings.AccentColor, rev)
 			applyTheme(m.store.Settings.Theme, m.store.Settings.AccentColor)
 			_ = m.store.Save()
 			m.notice = ""
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 17: // HWID
 			if isAction {
@@ -223,18 +223,17 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			_ = m.store.Save()
 			m.notice = "Интерфейс: " + uiModeLabel(m.store.Settings.UIMode)
-			m.noticeErr = false
+			m.noticeErr = nil
 
 		case 20: // О приложении / лицензии — открываем текст лицензий из системы
 			if isAction {
 				path, err := about.OpenLicenseFile()
 				if err != nil {
-					m.notice = "Не удалось открыть лицензии: " + err.Error()
-					m.noticeErr = true
+					m.noticeErr = apperr.New("ui", "license_open", err)
 					return m, nil
 				}
 				m.notice = "Лицензии сохранены в " + path + " и открыты"
-				m.noticeErr = false
+				m.noticeErr = nil
 				return m, nil
 			}
 
@@ -256,12 +255,12 @@ func (m model) reconnectIfRunning(msg string) (tea.Model, tea.Cmd) {
 		if active := m.store.ActiveProfile(); active != nil {
 			m.busy = true
 			m.notice = msg + " (переподключаю...)"
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, m.connectProfileCmd(*active)
 		}
 	}
 	m.notice = msg
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, nil
 }
 
@@ -283,8 +282,7 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				minPort = 0
 			}
 			if err != nil || p < minPort || p > 65535 {
-				m.notice = fmt.Sprintf("Порт должен быть от %d до 65535", minPort)
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "form_port", nil, minPort)
 				return m, nil
 			}
 			if m.settingsForm.kind == sFormSocksPort {
@@ -312,15 +310,14 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			u := parser.NormalizeInput(m.settingsForm.value)
 			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-				m.notice = "URL должен начинаться с http:// или https://"
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "form_url_scheme", nil)
 				return m, nil
 			}
 			m.store.Settings.PingURL = u
 			_ = m.store.Save()
 			m.settingsForm = settingsFormState{}
 			m.notice = "URL пинга сохранён"
-			m.noticeErr = false
+			m.noticeErr = nil
 		case "backspace":
 			m.settingsForm.value = trimLastRune(m.settingsForm.value)
 		default:
@@ -340,7 +337,7 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			_ = m.store.Save()
 			m.settingsForm = settingsFormState{}
 			m.notice = "HWID сохранён"
-			m.noticeErr = false
+			m.noticeErr = nil
 		case "ctrl+r":
 			m.settingsForm.value = config.RandomHWID()
 		case "backspace":
@@ -362,7 +359,7 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			_ = m.store.Save()
 			m.settingsForm = settingsFormState{}
 			m.notice = "User-Agent сохранён"
-			m.noticeErr = false
+			m.noticeErr = nil
 		case "backspace":
 			m.settingsForm.value = trimLastRune(m.settingsForm.value)
 		default:
@@ -387,8 +384,7 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			user := strings.TrimSpace(m.settingsForm.user)
 			pass := strings.TrimSpace(m.settingsForm.pass)
 			if m.settingsForm.enabled && (user == "" || pass == "") {
-				m.notice = "Укажи и логин, и пароль"
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ui", "form_auth", nil)
 				return m, nil
 			}
 			m.store.Settings.ProxyAuth = m.settingsForm.enabled

@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"xray-tui/internal/apperr"
 	"xray-tui/internal/config"
 	"xray-tui/internal/parser"
 )
@@ -210,8 +211,7 @@ func (m model) deleteSelectedStandaloneNode() (tea.Model, tea.Cmd) {
 	pIdx := rows[m.cursor].profileIdx
 	p := m.store.Profiles[pIdx]
 	if p.SubID != "" {
-		m.notice = "Удали подписку во вкладке 2:Подп"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "delete_via_subs", nil)
 		return m, nil
 	}
 
@@ -227,7 +227,7 @@ func (m model) deleteSelectedStandaloneNode() (tea.Model, tea.Cmd) {
 	}
 	m.clampTreeScroll()
 	m.notice = "Удалена нода: " + p.Name
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, nil
 }
 
@@ -275,8 +275,7 @@ func (m model) layoutSubFormHeader(innerW int) (string, []subTabBox) {
 // submitAddLink — вкладка «Ключ (ссылка)»: текст разбирается умно.
 func (m model) submitAddLink() (tea.Model, tea.Cmd) {
 	if strings.TrimSpace(m.subForm.link) == "" {
-		m.notice = "Вставь ссылку (vless://, hy2://, trojan://) или JSON"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_link", nil)
 		return m, nil
 	}
 	return m.applySmartInput(m.subForm.link)
@@ -300,12 +299,10 @@ func (m model) applySmartInput(text string) (tea.Model, tea.Cmd) {
 		if len(parser.TotalLines(value)) > 1 {
 			return m.addLinks(value)
 		}
-		m.notice = "Не понял ввод: это не ссылка, не JSON и не существующий файл"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "input_unrecognized", nil)
 		return m, nil
 	default:
-		m.notice = "Пустой ввод"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_empty", nil)
 		return m, nil
 	}
 }
@@ -314,8 +311,7 @@ func (m model) applySmartInput(text string) (tea.Model, tea.Cmd) {
 func (m model) addSubscription(rawURL string) (tea.Model, tea.Cmd) {
 	u := strings.TrimSpace(rawURL)
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		m.notice = "URL должен начинаться с http:// или https://"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_url_scheme", nil)
 		return m, nil
 	}
 
@@ -327,8 +323,7 @@ func (m model) addSubscription(rawURL string) (tea.Model, tea.Cmd) {
 	}
 	m.store.Subscriptions = append(m.store.Subscriptions, sub)
 	if err := m.store.Save(); err != nil {
-		m.notice = "Ошибка сохранения: " + err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "store_save", err)
 		return m, nil
 	}
 
@@ -336,15 +331,14 @@ func (m model) addSubscription(rawURL string) (tea.Model, tea.Cmd) {
 	m.subForm = subFormState{}
 	m.busy = true
 	m.notice = "Загружаю подписку..."
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, m.syncSubsCmd(idx)
 }
 
 func (m model) addLinks(text string) (tea.Model, tea.Cmd) {
 	raw := strings.TrimSpace(text)
 	if raw == "" {
-		m.notice = "Вставь ссылку (vless://, hy2://, trojan:// и т.д.)"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_link", nil)
 		return m, nil
 	}
 
@@ -384,15 +378,13 @@ func (m model) addLinks(text string) (tea.Model, tea.Cmd) {
 		if lastErr != nil {
 			m.notice = "Ошибка ссылки: " + lastErr.Error()
 		} else {
-			m.notice = "Не удалось распознать ссылку"
+			m.noticeErr = apperr.New("parse", "uri_invalid", nil)
 		}
-		m.noticeErr = true
 		return m, nil
 	}
 
 	if err := m.store.Save(); err != nil {
-		m.notice = "Ошибка сохранения: " + err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "store_save", err)
 		return m, nil
 	}
 
@@ -404,15 +396,14 @@ func (m model) addLinks(text string) (tea.Model, tea.Cmd) {
 	} else {
 		m.notice = fmt.Sprintf("Добавлено нод: %d", added)
 	}
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, nil
 }
 
 // submitAddJSON — вкладка «JSON ноды»: принимает и JSON, и ссылку, и файл.
 func (m model) submitAddJSON() (tea.Model, tea.Cmd) {
 	if strings.TrimSpace(m.subForm.rawJSON) == "" {
-		m.notice = "Вставь JSON конфиг или outbound-ноду"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_json", nil)
 		return m, nil
 	}
 	return m.applySmartInput(m.subForm.rawJSON)
@@ -421,27 +412,23 @@ func (m model) submitAddJSON() (tea.Model, tea.Cmd) {
 func (m model) addJSONNode(text string) (tea.Model, tea.Cmd) {
 	raw := []byte(strings.TrimSpace(text))
 	if len(raw) == 0 {
-		m.notice = "Вставь JSON конфиг или outbound-ноду"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "form_json", nil)
 		return m, nil
 	}
 	if !json.Valid(raw) {
-		m.notice = "Невалидный JSON"
-		m.noticeErr = true
+		m.noticeErr = apperr.New("parse", "json_invalid", nil)
 		return m, nil
 	}
 
 	prof, err := buildProfileFromRawJSON(raw)
 	if err != nil {
-		m.notice = err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("config", "raw_invalid", err)
 		return m, nil
 	}
 
 	m.store.Profiles = append(m.store.Profiles, prof)
 	if err := m.store.Save(); err != nil {
-		m.notice = "Ошибка сохранения: " + err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "store_save", err)
 		return m, nil
 	}
 
@@ -449,7 +436,7 @@ func (m model) addJSONNode(text string) (tea.Model, tea.Cmd) {
 	m.tab = tabServers
 	m.clampTreeScroll()
 	m.notice = "Добавлена JSON-нода: " + prof.Name
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, nil
 }
 
@@ -611,8 +598,7 @@ func (m model) deleteSubscriptionByIndex(idx int) (tea.Model, tea.Cmd) {
 	m.store.Profiles = filtered
 
 	if err := m.store.Save(); err != nil {
-		m.notice = "Ошибка сохранения: " + err.Error()
-		m.noticeErr = true
+		m.noticeErr = apperr.New("ui", "store_save", err)
 		return m, nil
 	}
 
@@ -630,6 +616,6 @@ func (m model) deleteSubscriptionByIndex(idx int) (tea.Model, tea.Cmd) {
 		name = sub.URL
 	}
 	m.notice = "Удалена подписка: " + name
-	m.noticeErr = false
+	m.noticeErr = nil
 	return m, nil
 }

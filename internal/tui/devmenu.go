@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"xray-tui/internal/apperr"
 	"xray-tui/internal/applog"
 	"xray-tui/internal/devterm"
 	"xray-tui/internal/ipc"
@@ -82,35 +83,31 @@ func (m model) runDevAction(idx int) (tea.Model, tea.Cmd) {
 	if idx == devMenuOffset()-2 { // Логи ядра: toggle info + зеркало + tail
 		st := m.devStatus
 		if st == nil {
-			m.notice = "Статус ядра недоступен (демон не отвечает)"
-			m.noticeErr = true
+			m.noticeErr = apperr.New("core", "status_unavailable", nil)
 			return m, nil
 		}
 		if !st.Running {
-			m.notice = "Ядро не запущено — сначала подключитесь"
-			m.noticeErr = true
+			m.noticeErr = apperr.New("core", "not_running", nil)
 			return m, nil
 		}
 		if st.DevLog {
 			if err := m.client.DevLog(false); err != nil {
-				m.notice = "Ошибка: " + err.Error()
-				m.noticeErr = true
+				m.noticeErr = apperr.New("ipc", "devlog_failed", err)
 				return m, nil
 			}
 			applog.Event("dev kernel log disabled")
 			m.notice = "Отладочные логи ядра выключены"
-			m.noticeErr = false
+			m.noticeErr = nil
 			return m, devStatusCmd(m.client)
 		}
 		if err := m.client.DevLog(true); err != nil {
-			m.notice = "Ошибка: " + err.Error()
-			m.noticeErr = true
+			m.noticeErr = apperr.New("ipc", "devlog_failed", err)
 			return m, nil
 		}
 		applog.Event("dev kernel log enabled")
 		_ = devterm.Terminal(logTailCmd(filepath.Join(applog.Dir(), "xray.log"), 200), false)
 		m.notice = "Отладочные логи ядра: info, зеркало " + filepath.Join(applog.Dir(), "xray.log")
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, devStatusCmd(m.client)
 	}
 	if idx == devMenuOffset()-1 { // Логи приложения
@@ -126,7 +123,7 @@ func (m model) runDevAction(idx int) (tea.Model, tea.Cmd) {
 	case 1: // Проверить туннель
 		m.busy = true
 		m.notice = "Проверяю туннель (~10 сек)..."
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, devTunnelCheckCmd(m.client)
 
 	case 2: // Статус ядра
@@ -138,7 +135,7 @@ func (m model) runDevAction(idx int) (tea.Model, tea.Cmd) {
 	case 4: // Диагностика
 		m.busy = true
 		m.notice = "Собираю диагностику..."
-		m.noticeErr = false
+		m.noticeErr = nil
 		return m, devDiagnosticsCmd(m.client)
 	}
 
