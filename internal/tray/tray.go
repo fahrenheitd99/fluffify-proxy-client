@@ -83,15 +83,19 @@ func ensureDaemon(socketPath string) {
 	}
 
 	if runtime.GOOS == "windows" {
-		// В Windows демон обязан работать с правами администратора; при
-		// автозапуске трея окно TUI не открывается, поэтому демона поднимаем
-		// сами — но только когда включено автоподключение: иначе демону при
-		// входе в систему нечего делать. UAC-запрос покажет сам демон
-		// (daemon-hidden), консольных окон при этом не возникает.
-		if store, err := config.Load(); err == nil && store.Settings.AutoConnect {
-			startDaemonDetached()
-			waitForDaemon(client, 3*time.Second) // UAC может висеть дольше — не страшно
+		// В Windows демон обязан работать с правами администратора (TUN),
+		// поэтому при старте трея (включая автозапуск «В трее») поднимаем
+		// его всегда и с запросом UAC: сам демон стартует без окон консоли
+		// (daemon-hidden). Если UAC отклонён — фоллбэк на обычный демон:
+		// прокси будет работать, а TUN при подключении сам перезапросит права.
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		err := daemon.StartElevated(ctx, socketPath)
+		cancel()
+		if err == nil {
+			return
 		}
+		startDaemonDetached()
+		waitForDaemon(client, 3*time.Second)
 		return
 	}
 
