@@ -175,14 +175,34 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.notice = "URL пинга: " + shortPingURL(m.store.Settings.PingURL)
 			m.noticeErr = nil
 
-		case 13: // Автозапуск трея при входе в систему (без окна TUI)
-			target := !m.autostartEnabled
-			if err := autostart.Set(target); err != nil {
-				m.noticeErr = apperr.New("ui", "autostart_failed", err)
+		case 13: // Автозапуск: Windows — Выкл/В трее/С окном, Unix — вкл/выкл демона
+			if autostart.SupportsModes() {
+				next := m.autostartMode
+				switch next {
+				case "":
+					next = "tray"
+				case "tray":
+					next = "open"
+				default:
+					next = ""
+				}
+				if err := autostart.SetMode(next); err != nil {
+					m.noticeErr = apperr.New("ui", "autostart_failed", err)
+				} else {
+					m.autostartMode = next
+					m.autostartEnabled = next != ""
+					m.notice = "Автозапуск: " + autostartValueLabel(m)
+					m.noticeErr = nil
+				}
 			} else {
-				m.autostartEnabled = target
-				m.notice = "Автозапуск в трее: " + onOffLabel(target)
-				m.noticeErr = nil
+				target := !m.autostartEnabled
+				if err := autostart.Set(target); err != nil {
+					m.noticeErr = apperr.New("ui", "autostart_failed", err)
+				} else {
+					m.autostartEnabled = target
+					m.notice = "Автозапуск: " + onOffLabel(target)
+					m.noticeErr = nil
+				}
 			}
 
 		case 14: // Автоподключение при старте демона
@@ -427,6 +447,21 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// autostartValueLabel — подпись значения настройки автозапуска:
+// Windows — три режима (Выкл / В трее / С окном), Unix — вкл/выкл демона.
+func autostartValueLabel(m model) string {
+	if autostart.SupportsModes() {
+		switch m.autostartMode {
+		case "tray":
+			return "В трее"
+		case "open":
+			return "С окном"
+		}
+		return "Выкл"
+	}
+	return onOffLabel(m.autostartEnabled)
+}
+
 func (m model) renderSettings(w, h int) string {
 	if m.devOpen {
 		return m.renderDevMenu(w, h)
@@ -487,7 +522,7 @@ func (m model) renderSettings(w, h int) string {
 	appRows := []string{
 		renderSettingRow("Сортировка по пингу", onOffLabel(m.store.Settings.AutoSortPing), m.settingsCursor == 11, innerW),
 		renderSettingRow("URL пинга (HEAD)", shortPingURL(m.store.Settings.PingURL), m.settingsCursor == 12, innerW),
-		renderSettingRow("Автозапуск в трее", onOffLabel(m.autostartEnabled), m.settingsCursor == 13, innerW),
+		renderSettingRow("Автозапуск", autostartValueLabel(m), m.settingsCursor == 13, innerW),
 		renderSettingRow("Автоподключение", onOffLabel(m.store.Settings.AutoConnect), m.settingsCursor == 14, innerW),
 		renderSettingRow("Тема оформления", themeLabel(m.store.Settings.Theme), m.settingsCursor == 15, innerW),
 		renderSettingRow("Акцентный цвет", accentLabel(m.store.Settings.AccentColor), m.settingsCursor == 16, innerW),

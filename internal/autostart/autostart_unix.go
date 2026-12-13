@@ -98,6 +98,16 @@ func Enabled() bool {
 	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unitName).Run() == nil
 }
 
+// SupportsModes — на Unix режимов автозапуска нет: это только автозапуск
+// демона (systemd-юнит), без трея и без окон.
+func SupportsModes() bool { return false }
+
+// Mode — всегда "" (режимы не поддерживаются, см. SupportsModes).
+func Mode() string { return "" }
+
+// SetMode — на Unix нет режимов: «выкл» — выключить, любое другое — включить.
+func SetMode(mode string) error { return Set(mode != "") }
+
 // Set включает или выключает автозапуск демона при входе в систему.
 // С system-юнитом управление автозапуском не требуется (демон стартует по
 // требованию из приложения без пароля) — обе операции no-op.

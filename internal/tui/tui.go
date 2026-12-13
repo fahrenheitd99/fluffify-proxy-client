@@ -177,6 +177,7 @@ type model struct {
 	settingsCursor    int
 	settingsForm      settingsFormState
 	autostartEnabled  bool
+	autostartMode     string // ""/"tray"/"open" — только Windows (SupportsModes)
 	routingView       routingScreen
 	routingCursor     int
 	routingEditIdx    int
@@ -225,6 +226,7 @@ func Run(socketPath string) error {
 		collapsed:        make(map[string]bool),
 		pings:            make(map[string]pingState),
 		autostartEnabled: autostart.Enabled(),
+		autostartMode:    autostart.Mode(),
 	}
 
 	rows := m.buildTreeRows()

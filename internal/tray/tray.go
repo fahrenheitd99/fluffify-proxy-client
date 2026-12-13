@@ -170,14 +170,15 @@ func onReady(socketPath string) {
 	// скроллится колёсиком само — отдаём полный список.
 	selectProfCh := make(chan string, 4)
 	type serverItem struct {
-		item   *systray.MenuItem
-		profID string // "" — пункт-группа или листалка, клики не обрабатываются
-		name   string // отображаемое имя сервера (для галочки активного)
+		item      *systray.MenuItem
+		profID    string // "" — пункт-группа или листалка, клики не обрабатываются
+		name      string // отображаемое имя сервера (без кружка; для поиска активного)
+		baseTitle string // заголовок пункта без кружка
+		mark      string // текущий кружок перед именем (""/"● "/"○ ")
 	}
 	var (
 		serverItems []serverItem
 		serverSig   string
-		checkedProf string // profID с галочкой ("" — ни один)
 	)
 	// serversPage — максимум серверов на страницу (влезает на любой экран).
 	const serversPage = 20
@@ -225,8 +226,8 @@ func onReady(socketPath string) {
 				}
 				for _, p := range profiles[from:end] {
 					title := serverTitle(p)
-					item := host.AddSubMenuItemCheckbox(title, "", false)
-					serverItems = append(serverItems, serverItem{item: item, profID: p.ID, name: title})
+					item := host.AddSubMenuItem(title, "")
+					serverItems = append(serverItems, serverItem{item: item, profID: p.ID, name: title, baseTitle: title})
 					go func(id string, ch <-chan struct{}) {
 						for range ch {
 							selectProfCh <- id
@@ -268,7 +269,6 @@ func onReady(socketPath string) {
 		} else {
 			mNoServers.Hide()
 		}
-		checkedProf = ""
 	}
 
 	// Подменю выбора профиля правил роутинга
@@ -430,38 +430,43 @@ func onReady(socketPath string) {
 				serverSig = sig
 				rebuildServers(store)
 			}
-			wantProf := ""
-			for _, si := range serverItems {
-				if si.profID == "" {
-					continue
-				}
-				if st != nil && st.Running {
-					// Активный сервер сравниваем по ID; по имени — только если
-					// демон не прислал ID (имена нод могут повторяться, а по
-					// имени галочка «прыгала» на дубль).
-					if (st.ProfileID != "" && si.profID == st.ProfileID) ||
-						(st.ProfileID == "" && si.name == st.Profile) {
-						wantProf = si.profID
-						break
-					}
-				} else if si.profID == activeID {
-					wantProf = si.profID
-					break
-				}
-			}
-			if wantProf != checkedProf {
-				for _, si := range serverItems {
+			// Кружки перед серверами: подключённая нода — заполненная ●,
+			// последняя (ActiveProfileID, пока не подключено) — контурная ○.
+			// Цвет пункта в меню Windows задать нельзя (Win32-меню моноцветно),
+			// поэтому — только символы; заголовки меняем только при смене метки.
+			running := st != nil && st.Running
+			runningProf := ""
+			if running {
+				for i := range serverItems {
+					si := &serverItems[i]
 					if si.profID == "" {
 						continue
 					}
-					switch si.profID {
-					case checkedProf:
-						si.item.Uncheck()
-					case wantProf:
-						si.item.Check()
+					// Активный сервер сравниваем по ID; по имени — только если
+					// демон не прислал ID (имена нод могут повторяться).
+					if (st.ProfileID != "" && si.profID == st.ProfileID) ||
+						(st.ProfileID == "" && si.name == st.Profile) {
+						runningProf = si.profID
+						break
 					}
 				}
-				checkedProf = wantProf
+			}
+			for i := range serverItems {
+				si := &serverItems[i]
+				if si.profID == "" {
+					continue
+				}
+				var mark string
+				switch {
+				case running && si.profID == runningProf:
+					mark = "● "
+				case !running && activeID != "" && si.profID == activeID:
+					mark = "○ "
+				}
+				if mark != si.mark {
+					si.item.SetTitle(mark + si.baseTitle)
+					si.mark = mark
+				}
 			}
 		}
 
