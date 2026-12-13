@@ -2113,13 +2113,9 @@ func (m model) renderFooter(w int) string {
 		bottomLine = clipLine(" "+styleMuted.Render(help), w)
 	}
 
-	if m.notice != "" {
-		st := styleAccent
-		if m.noticeErr {
-			st = styleRed
-		}
-		return sep + "\n" + clipLine(" "+st.Render(uiutil.Display(m.notice)), w) + "\n" + bottomLine
-	}
+	// Строку notice над футером убрали по решению пользователя: сообщения о
+	// действиях (и ошибках) там больше не выводятся вообще. Механизм m.notice
+	// остаётся в коде (установки в Update/cmd), но нигде не рендерится.
 	return sep + "\n" + bottomLine
 }
 
@@ -2132,9 +2128,7 @@ func (m model) listHeight() int {
 	}
 	headerRows := len(m.headerNameLines(w)) + 2
 	reserved := headerRows + 5 + m.breadcrumbHeight(w) // +2 рамка шапки +1 вкладки +2 футер + путь
-	if m.notice != "" {
-		reserved++
-	}
+	// Строку notice над футером больше не рендерим — резерва под неё нет.
 	if m.tab == tabServers && (m.searching || m.filter != "") {
 		reserved++
 	}

@@ -100,10 +100,8 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// 2.5. Клики по нижней панели кнопок (3 строки рамки в режиме «Мышь / кнопки»)
+	// Строки notice над футером больше нет — смещение не нужно.
 	footerBtnY := bodyY + bodyH + 1
-	if m.notice != "" {
-		footerBtnY++
-	}
 	if msg.Button == tea.MouseButtonLeft && m.store.Settings.UIMode == config.UIModeButtons && msg.Y >= footerBtnY && msg.Y < footerBtnY+3 {
 		if !m.subForm.active && !m.inSettingsForm() && !m.inRoutingForm() {
 			return m.handleFooterButtonClick(w, msg.X, isDouble)
