@@ -1923,12 +1923,22 @@ func (m model) renderServers(w, h int) string {
 			prefix = " " + styleAccent.Render("▸ ")
 		}
 
+		// Кружок перед сервером: подключённая нода — заполненный ● акцентным
+		// цветом (по ID от демона, по имени — если демон не прислал ID);
+		// последняя нода (ActiveProfileID), пока не подключено — серый ○.
+		runningMatch := false
+		if isRunning {
+			if m.status.ProfileID != "" {
+				runningMatch = p.ID == m.status.ProfileID
+			} else {
+				runningMatch = p.Name == activeName
+			}
+		}
 		dot := "  "
-		if isRunning && p.Name == activeName && p.ID == m.store.Settings.ActiveProfileID {
-			dot = styleAccent.Render("● ") // подключённая последняя нода: тот же кружок, но заполненный
-		} else if isRunning && p.Name == activeName {
-			dot = styleGreen.Render("● ")
-		} else if p.ID == m.store.Settings.ActiveProfileID {
+		switch {
+		case runningMatch:
+			dot = styleAccent.Render("● ")
+		case p.ID == m.store.Settings.ActiveProfileID:
 			dot = styleMuted.Render("○ ")
 		}
 
