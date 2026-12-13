@@ -19,6 +19,43 @@ func trayAccent() string {
 	return readKDEAccentColor(trayAccentPath())
 }
 
+// trayIconColor — цвет системных иконок трея KDE: Plasma рисует иконки
+// панели цветом текста схемы ([Colors:Window] ForegroundNormal), а не
+// акцентом. У Breeze Dark это #fcfcfc, у светлых тем — #232629.
+func trayIconColor() string {
+	return readKDETextColor(trayAccentPath())
+}
+
+// readKDETextColor извлекает цвет текста схемы из ~/.config/kdeglobals.
+func readKDETextColor(path string) string {
+	const fallback = "#fcfcfc"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	section := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.TrimSpace(line[1 : len(line)-1])
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if section == "Colors:Window" && strings.TrimSpace(k) == "ForegroundNormal" {
+			if hex := parseKDEColorToHex(v); hex != "" {
+				return hex
+			}
+		}
+	}
+	return fallback
+}
+
 // readKDEAccentColor извлекает системный акцентный цвет из ~/.config/kdeglobals.
 func readKDEAccentColor(path string) string {
 	const fallback = "#3daee9"

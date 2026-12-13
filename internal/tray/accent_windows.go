@@ -8,6 +8,8 @@ import "xray-tui/internal/config"
 func trayAccentPath() string { return "" }
 
 // trayAccent берёт акцент из настроек приложения — их задаёт пользователь в TUI.
+func trayIconColor() string { return trayAccent() }
+
 func trayAccent() string {
 	store, err := config.Load()
 	if err != nil {

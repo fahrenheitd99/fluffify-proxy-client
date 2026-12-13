@@ -17,9 +17,9 @@ import (
 // завершаются чисто и сами гасят своё ядро; прямой SIGTERM ядру — страховка
 // для сирот после жёстких убийств.
 var killNames = map[string]bool{
-	"fluffify":      true, "fluffify.exe": true,
-	"xray-tui":      true, "xray-tui.exe": true,
-	"xray":          true, "xray.exe":     true,
+	"fluffify": true, "fluffify.exe": true,
+	"xray-tui": true, "xray-tui.exe": true,
+	"xray": true, "xray.exe": true,
 }
 
 // terminateSiblingProcs завершает остальные процессы Fluffify (демон,

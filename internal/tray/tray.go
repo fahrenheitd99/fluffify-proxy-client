@@ -143,7 +143,7 @@ func onReady(socketPath string) {
 
 	accentPath := trayAccentPath()
 	lastAccentMod := fileModTime(accentPath)
-	accentHex := trayAccent()
+	accentHex := trayIconColor()
 	themeNow := trayTheme()
 	iconOff, iconOn, iconErr := buildTrayIcons(accentHex)
 
@@ -381,7 +381,7 @@ func onReady(socketPath string) {
 		if accentPath != "" {
 			if mod := fileModTime(accentPath); !mod.Equal(lastAccentMod) {
 				lastAccentMod = mod
-				if curAccent := trayAccent(); curAccent != accentHex {
+				if curAccent := trayIconColor(); curAccent != accentHex {
 					accentHex = curAccent
 					iconOff, iconOn, iconErr = buildTrayIcons(accentHex)
 					lastIconState = ""

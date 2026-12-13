@@ -3,17 +3,20 @@
 package tray
 
 // buildTrayIcons рендерит символическую SVG в PNG трёх состояний.
-// Цвет «включено» берётся из системного акцента KDE.
-func buildTrayIcons(accentHex string) (offPNG, onPNG, errPNG []byte) {
+// Цвет «включено» — цвет системных иконок трея KDE (текст панели),
+// «выключено» — тот же цвет с половинной непрозрачностью: на панели
+// выглядит серым того же тона, как disabled-иконки KDE.
+func buildTrayIcons(_ string) (offPNG, onPNG, errPNG []byte) {
 	svgRaw := loadSymbolicSVG()
+	systemIcon := trayIconColor()
 
-	if b := renderSVGToPNG(colorizeSVG(svgRaw, accentHex, 1.0)); len(b) > 0 {
+	if b := renderSVGToPNG(colorizeSVG(svgRaw, systemIcon, 1.0)); len(b) > 0 {
 		onPNG = b
 	} else {
 		onPNG = makeFallbackIconPNG("on")
 	}
 
-	if b := renderSVGToPNG(colorizeSVG(svgRaw, "#5c5c68", 1.0)); len(b) > 0 {
+	if b := renderSVGToPNG(colorizeSVG(svgRaw, systemIcon, 0.5)); len(b) > 0 {
 		offPNG = b
 	} else {
 		offPNG = makeFallbackIconPNG("off")
