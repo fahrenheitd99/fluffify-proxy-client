@@ -117,6 +117,26 @@ func ParseURI(rawLink string) (*Node, error) {
 	return node, nil
 }
 
+// TransportStack формирует стек «protocol/transport/security» (например
+// vless/xhttp/reality); отсутствующие части заменяются на none.
+func (n *Node) TransportStack() string {
+	return TransportStack(n.Protocol, n.Stream.Network, n.Stream.Security)
+}
+
+// TransportStack приводит тройку протокол/транспорт/безопасность к виду
+// «protocol/transport/security»: пробелы и регистр нормализуются, пустые
+// части отображаются как none.
+func TransportStack(protocol, transport, security string) string {
+	part := func(v string) string {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v == "" {
+			return "none"
+		}
+		return v
+	}
+	return part(protocol) + "/" + part(transport) + "/" + part(security)
+}
+
 func parseStreamQuery(q url.Values, defaultSecurity string) (StreamConfig, error) {
 	network := normalizeNetwork(q.Get("type"))
 	security := strings.ToLower(strings.TrimSpace(q.Get("security")))

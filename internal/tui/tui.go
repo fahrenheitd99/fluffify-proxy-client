@@ -1467,6 +1467,85 @@ func (m model) headerTitleRaw() string {
 	}
 }
 
+// serverStackHint — транспортный стек сервера под курсором (вкладка
+// «Серверы»): «protocol/transport/security». Пустая строка — когда сервер
+// не выбран (другая вкладка, курсор на группе, невалидный профиль).
+func (m model) serverStackHint() string {
+	if m.tab != tabServers {
+		return ""
+	}
+	rows := m.buildTreeRows()
+	if len(rows) == 0 || m.cursor < 0 || m.cursor >= len(rows) || rows[m.cursor].isHeader {
+		return ""
+	}
+	p := m.store.Profiles[rows[m.cursor].profileIdx]
+	if p.Type == config.ProfileTypeRaw {
+		var doc map[string]any
+		if json.Unmarshal(p.RawJSON, &doc) != nil {
+			return ""
+		}
+		protocol, transport, security := rawStackParts(doc)
+		return parser.TransportStack(protocol, transport, security)
+	}
+	node, err := parser.ParseURI(p.URI)
+	if err != nil || node == nil {
+		return ""
+	}
+	return node.TransportStack()
+}
+
+// rawStackParts достаёт протокол/транспорт/безопасность из сырого JSON-конфи-
+// га: берёт первый прокси-outbound (fallback — первый любой) и его streamSettings.
+func rawStackParts(doc map[string]any) (protocol, transport, security string) {
+	outs, _ := doc["outbounds"].([]any)
+	var chosen map[string]any
+	for _, item := range outs {
+		ob, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(jsStr(ob["protocol"])) {
+		case "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "hysteria", "wireguard", "socks", "http":
+			chosen = ob
+		}
+		if chosen != nil {
+			break
+		}
+	}
+	if chosen == nil && len(outs) > 0 {
+		chosen, _ = outs[0].(map[string]any)
+	}
+	if chosen == nil {
+		return
+	}
+	protocol = jsStr(chosen["protocol"])
+	if ss, ok := chosen["streamSettings"].(map[string]any); ok {
+		transport = normalizeNetName(jsStr(ss["network"]))
+		security = strings.ToLower(strings.TrimSpace(jsStr(ss["security"])))
+	}
+	return
+}
+
+func jsStr(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// normalizeNetName — те же алиасы, что в parser.normalizeNetwork (ws, xhttp,
+// mkcp); пустое значение остаётся пустым (позже станет «none»).
+func normalizeNetName(net string) string {
+	switch strings.ToLower(strings.TrimSpace(net)) {
+	case "websocket":
+		return "ws"
+	case "splithttp":
+		return "xhttp"
+	case "kcp":
+		return "mkcp"
+	default:
+		return strings.ToLower(strings.TrimSpace(net))
+	}
+}
+
 func (m model) headerNameLines(w int) []string {
 	innerW := maxInt(20, w-4)
 	nameMaxW := maxInt(10, innerW-statusButtonW-1)
@@ -1540,7 +1619,9 @@ func (m model) renderHeader(w int) string {
 			modeTag = "TUN"
 		}
 		line2 = styleMuted.Render(modeTag + " · отключено")
-		line3 = styleMuted.Render("Enter или Space")
+		// Подсказку «Enter или Space» заменяет транспортный стек сервера под
+		// курсором (vless/xhttp/reality) — она полезна только новичку.
+		line3 = styleMuted.Render(m.serverStackHint())
 	}
 
 	waving := m.connecting || m.pendingReveal
