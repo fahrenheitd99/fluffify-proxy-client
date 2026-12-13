@@ -1113,7 +1113,7 @@ func ensureDaemonRunning(sock string) {
 	}
 
 	// 3. Фоллбэк (Linux без systemd): запускаем демон напрямую в отвязанной сессии
-	exe, err := os.Executable()
+	exe, err := osutil.MainExe()
 	if err != nil {
 		return
 	}

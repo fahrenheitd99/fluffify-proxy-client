@@ -38,7 +38,7 @@ func EnsureRunning() {
 		unlock()
 	}
 
-	exe, err := os.Executable()
+	exe, err := osutil.MainExe()
 	if err != nil {
 		return
 	}
@@ -101,7 +101,7 @@ func ensureDaemon(socketPath string) {
 
 // startDaemonDetached поднимает демон в отвязанной фоновой сессии.
 func startDaemonDetached() {
-	exe, err := os.Executable()
+	exe, err := osutil.MainExe()
 	if err != nil {
 		return
 	}
@@ -751,7 +751,7 @@ func onReady(socketPath string) {
 }
 
 func openTUIWindow() {
-	exe, err := os.Executable()
+	exe, err := osutil.MainExe()
 	if err != nil {
 		exe = osutil.SelfName()
 	}

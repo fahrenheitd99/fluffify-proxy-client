@@ -3,8 +3,9 @@
 package autostart
 
 import (
-	"os"
 	"strings"
+
+	"xray-tui/internal/osutil"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -61,7 +62,7 @@ func SetMode(mode string) error {
 		return nil
 	}
 
-	exe, err := os.Executable()
+	exe, err := osutil.MainExe()
 	if err != nil {
 		return err
 	}

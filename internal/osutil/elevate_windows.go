@@ -5,7 +5,6 @@ package osutil
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -45,7 +44,7 @@ func IsElevated() bool {
 // поток, инициализируем COM и только потом зовём ShellExecuteW; если и это
 // не сработало — принудительный UAC через PowerShell Start-Process -Verb RunAs.
 func RelaunchElevated(args ...string) error {
-	exe, err := os.Executable()
+	exe, err := MainExe()
 	if err != nil {
 		return err
 	}
