@@ -163,6 +163,46 @@ func OpenTUIWindow() bool {
 	return launchTUIInTerminal(exe)
 }
 
+// locateCompanion возвращает путь к консольному tui-компаньону: сначала
+// рядом с основным бинарником (Fluffify-tui.exe при Fluffify.exe), затем —
+// распакованный из вшитого ресурса в каталог с ядром (%LocalAppData%\Fluffify\bin).
+func locateCompanion(exe string) (string, error) {
+	if c := companionTUI(exe); c != "" {
+		return c, nil
+	}
+	return extractCompanion()
+}
+
+// extractCompanion распаковывает вшитый Fluffify-tui.exe туда же, где живёт
+// ядро (%LocalAppData%\Fluffify\bin). Файл перезаписывается, только если
+// отсутствует или изменился размер — обновление версии подхватывается так же,
+// как ядро.
+func extractCompanion() (string, error) {
+	if len(tuiCompanion) == 0 {
+		return "", fmt.Errorf("tui-компаньон не вшит в бинарник")
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cache, "Fluffify", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "Fluffify-tui.exe")
+	if info, err := os.Stat(path); err != nil || int64(len(tuiCompanion)) != info.Size() {
+		tmp := filepath.Join(dir, ".Fluffify-tui.tmp")
+		if err := os.WriteFile(tmp, tuiCompanion, 0o755); err != nil {
+			return "", err
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			_ = os.Remove(tmp)
+			return "", err
+		}
+	}
+	return path, nil
+}
+
 // companionTUI возвращает путь к консольному tui-компаньону рядом с
 // основным бинарником (Fluffify-tui.exe при Fluffify.exe). Компаньон собран
 // с консольной подсистемой и внутри вкладки Windows Terminal гарантированно
@@ -220,21 +260,13 @@ func launchTUIInTerminal(exe string) bool {
 	if !ok {
 		return false
 	}
-	child := os.Environ()
-	child = append(child, childEnvMarker)
-
-	var cmd *exec.Cmd
-	if companion := companionTUI(exe); companion != "" {
-		cmd = exec.Command(wt, "nt", "--title", "Fluffify", companion, "tui")
-	} else {
-		ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-		if _, err := os.Stat(ps); err != nil {
-			ps = "powershell.exe"
-		}
-		quoted := strings.ReplaceAll(exe, "'", "''")
-		cmd = exec.Command(wt, "nt", "--title", "Fluffify",
-			ps, "-NoProfile", "-Command", fmt.Sprintf("& '%s' tui", quoted))
+	companion, err := locateCompanion(exe)
+	if err != nil {
+		return false
 	}
+	child := os.Environ()
+	child = append(child, childEnvMarker, "FLUFFIFY_MAIN="+exe)
+	cmd := exec.Command(wt, "nt", "--title", "Fluffify", companion, "tui")
 	cmd.Env = child
 	if err := cmd.Start(); err != nil {
 		return false
@@ -258,8 +290,7 @@ func allocConsoleFallback() {
 func showTerminalRequired(cause error) {
 	text := "Для запуска интерфейса Fluffify требуется Windows Terminal.\n\n" +
 		"Windows Terminal входит в состав Windows 11 и доступен в Microsoft Store для Windows 10.\n" +
-		"Установите его и запустите Fluffify снова.\n\n" +
-		"Также убедитесь, что рядом с Fluffify.exe лежит Fluffify-tui.exe."
+		"Установите его и запустите Fluffify снова."
 	if cause != nil {
 		text += "\n\n" + cause.Error()
 	}

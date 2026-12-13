@@ -32,12 +32,18 @@ func MainExe() (string, error) {
 	if runtime.GOOS != "windows" {
 		return exe, nil
 	}
-	dir := filepath.Dir(exe)
 	name := strings.TrimSuffix(filepath.Base(exe), ".exe")
 	if strings.HasSuffix(name, "-tui") {
-		candidate := filepath.Join(dir, strings.TrimSuffix(name, "-tui")+".exe")
+		// Порядок: компаньон рядом с основным exe; каталог, переданный при
+		// спавне вкладки (FLUFFIFY_MAIN); текущий файл как последний рубеж.
+		candidate := filepath.Join(filepath.Dir(exe), strings.TrimSuffix(name, "-tui")+".exe")
 		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 			return candidate, nil
+		}
+		if p := os.Getenv("FLUFFIFY_MAIN"); p != "" {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p, nil
+			}
 		}
 	}
 	return exe, nil
