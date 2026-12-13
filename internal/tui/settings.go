@@ -175,34 +175,23 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.notice = "URL пинга: " + shortPingURL(m.store.Settings.PingURL)
 			m.noticeErr = nil
 
-		case 13: // Автозапуск: Windows — Выкл/В трее/С окном, Unix — вкл/выкл демона
-			if autostart.SupportsModes() {
-				next := m.autostartMode
-				switch next {
-				case "":
-					next = "tray"
-				case "tray":
-					next = "open"
-				default:
-					next = ""
-				}
-				if err := autostart.SetMode(next); err != nil {
-					m.noticeErr = apperr.New("ui", "autostart_failed", err)
-				} else {
-					m.autostartMode = next
-					m.autostartEnabled = next != ""
-					m.notice = "Автозапуск: " + autostartValueLabel(m)
-					m.noticeErr = nil
-				}
+		case 13: // Автозапуск: Выкл → В трее → С окном (XDG autostart / Run-ключ)
+			next := m.autostartMode
+			switch next {
+			case "":
+				next = "tray"
+			case "tray":
+				next = "open"
+			default:
+				next = ""
+			}
+			if err := autostart.SetMode(next); err != nil {
+				m.noticeErr = apperr.New("ui", "autostart_failed", err)
 			} else {
-				target := !m.autostartEnabled
-				if err := autostart.Set(target); err != nil {
-					m.noticeErr = apperr.New("ui", "autostart_failed", err)
-				} else {
-					m.autostartEnabled = target
-					m.notice = "Автозапуск: " + onOffLabel(target)
-					m.noticeErr = nil
-				}
+				m.autostartMode = next
+				m.autostartEnabled = next != ""
+				m.notice = "Автозапуск: " + autostartValueLabel(m)
+				m.noticeErr = nil
 			}
 
 		case 14: // Автоподключение при старте демона
@@ -450,16 +439,13 @@ func (m model) handleSettingsFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // autostartValueLabel — подпись значения настройки автозапуска:
 // Windows — три режима (Выкл / В трее / С окном), Unix — вкл/выкл демона.
 func autostartValueLabel(m model) string {
-	if autostart.SupportsModes() {
-		switch m.autostartMode {
-		case "tray":
-			return "В трее"
-		case "open":
-			return "С окном"
-		}
-		return "Выкл"
+	switch m.autostartMode {
+	case "tray":
+		return "В трее"
+	case "open":
+		return "С окном"
 	}
-	return onOffLabel(m.autostartEnabled)
+	return "Выкл"
 }
 
 func (m model) renderSettings(w, h int) string {

@@ -3,6 +3,8 @@
 package autostart
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,5 +84,48 @@ func TestSystemUnitInstanceUsesUID(t *testing.T) {
 		if r < '0' || r > '9' {
 			t.Fatalf("инстанс должен быть числовым UID, получен %q", uid)
 		}
+	}
+}
+
+// TestUnixModeRoundTrip — режимы автозапуска живут в XDG autostart-файле:
+// SetMode пишет/удаляет, Mode читает суффикс Exec=.
+func TestUnixModeRoundTrip(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+
+	if mode := Mode(); mode != "" {
+		t.Fatalf("режим без autostart-файла: %q, ожидался \"\"", mode)
+	}
+
+	for _, m := range []string{"tray", "open"} {
+		if err := SetMode(m); err != nil {
+			t.Fatalf("SetMode(%q): %v", m, err)
+		}
+		if got := Mode(); got != m {
+			t.Fatalf("Mode() после SetMode(%q) = %q", m, got)
+		}
+		data, err := os.ReadFile(filepath.Join(tmp, "autostart", "fluffify.desktop"))
+		if err != nil {
+			t.Fatalf("autostart-файл не записан: %v", err)
+		}
+		var execLine string
+		for _, line := range strings.Split(string(data), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Exec="); ok {
+				execLine = v
+			}
+		}
+		if !strings.HasSuffix(execLine, " "+m) {
+			t.Fatalf("Exec= без суффикса %q (строка %q)", m, execLine)
+		}
+	}
+
+	if err := SetMode(""); err != nil {
+		t.Fatalf("SetMode(\"\"): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "autostart", "fluffify.desktop")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("autostart-файл не удалён: %v", err)
+	}
+	if mode := Mode(); mode != "" {
+		t.Fatalf("режим после удаления файла: %q", mode)
 	}
 }

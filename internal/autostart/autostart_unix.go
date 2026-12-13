@@ -5,6 +5,7 @@ package autostart
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -98,15 +99,91 @@ func Enabled() bool {
 	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unitName).Run() == nil
 }
 
-// SupportsModes — на Unix режимов автозапуска нет: это только автозапуск
-// демона (systemd-юнит), без трея и без окон.
-func SupportsModes() bool { return false }
+// SupportsModes — на Unix режимы те же, что в Windows: Выкл/В трее/С окном,
+// через XDG autostart (~/.config/autostart/fluffify.desktop).
+func SupportsModes() bool { return true }
 
-// Mode — всегда "" (режимы не поддерживаются, см. SupportsModes).
-func Mode() string { return "" }
+// xdgAutostartPath — путь к autostart-файлу (~/.config/autostart или
+// $XDG_CONFIG_HOME/autostart).
+func xdgAutostartPath() (string, error) {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cfg, "autostart", "fluffify.desktop"), nil
+}
 
-// SetMode — на Unix нет режимов: «выкл» — выключить, любое другое — включить.
-func SetMode(mode string) error { return Set(mode != "") }
+// Mode — текущий режим автозапуска: "" (выкл), "tray" или "open" —
+// по суффиксу Exec= в XDG autostart-файле.
+func Mode() string {
+	path, err := xdgAutostartPath()
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Exec="); ok {
+			switch {
+			case strings.HasSuffix(v, " tray"):
+				return "tray"
+			case strings.HasSuffix(v, " open"):
+				return "open"
+			}
+		}
+	}
+	return ""
+}
+
+// SetMode устанавливает режим автозапуска: "" удаляет autostart-файл,
+// "tray"/"open" записывает его с соответствующим аргументом.
+func SetMode(mode string) error {
+	path, err := xdgAutostartPath()
+	if err != nil {
+		return err
+	}
+	if mode == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if mode != "tray" && mode != "open" {
+		return fmt.Errorf("неизвестный режим автозапуска: %s", mode)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	content := fmt.Sprintf(`[Desktop Entry]
+Type=Application
+Name=Fluffify
+Comment=Fluffify при входе в систему
+Exec=%s %s
+X-GNOME-Autostart-enabled=true
+`, quoteExec(exe), mode)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+// quoteExec экранирует путь для поля Exec по спецификации desktop-файлов:
+// без спецсимволов — как есть, иначе — в двойных кавычках.
+func quoteExec(exe string) string {
+	if !strings.ContainsAny(exe, " \t\"\\") {
+		return exe
+	}
+	return "\"" + strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(exe) + "\""
+}
+
+// Set — legacy-включение автозапуска демона (user-юнит) для установок без
+// пакетного system-юнита. Настройки интерфейса используют SetMode.
 
 // Set включает или выключает автозапуск демона при входе в систему.
 // С system-юнитом управление автозапуском не требуется (демон стартует по
