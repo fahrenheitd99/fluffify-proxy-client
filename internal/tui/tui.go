@@ -1460,6 +1460,15 @@ func (m model) headerTitleRaw() string {
 		}
 		return "active"
 	default:
+		// Пока ничего не подключено, шапка следит за курсором списка
+		// серверов: перелистывание сразу обновляет имя. При работающем
+		// подключении шапка фиксирована (ветка Running выше).
+		if m.tab == tabServers {
+			rows := m.buildTreeRows()
+			if m.cursor >= 0 && m.cursor < len(rows) && !rows[m.cursor].isHeader {
+				return m.store.Profiles[rows[m.cursor].profileIdx].Name
+			}
+		}
 		if active := m.store.ActiveProfile(); active != nil {
 			return active.Name
 		}
