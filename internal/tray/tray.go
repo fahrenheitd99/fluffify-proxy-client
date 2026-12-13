@@ -343,7 +343,7 @@ func onReady(socketPath string) {
 	elevateCh := make(chan error, 1)
 
 	systray.AddSeparator()
-	mOpen := systray.AddMenuItem("Открыть Fluffify", "Открыть TUI в терминале")
+	mOpen := systray.AddMenuItem("Открыть Fluffify", "Открыть интерфейс Fluffify")
 	mQuit := systray.AddMenuItem("Выйти", "Остановить все процессы Fluffify и Xray и закрыть трей")
 
 	// Кэш состояния — шлём обновления в DBus только при реальных изменениях

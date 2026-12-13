@@ -203,9 +203,10 @@ type model struct {
 }
 
 func Run(socketPath string) error {
-	// Сборка с GUI-подсистемой: консоль для TUI выделяется в последний момент
-	// — окно появляется ровно тогда, когда интерфейс реально стартует.
-	osutil.EnsureInteractiveConsole()
+	// Сборка с GUI-подсистемой: TUI живёт либо в консоли родительского
+	// терминала, либо в новой вкладке Windows Terminal (при её отсутствии —
+	// сообщение об ошибке); отдельное консольное окно не создаётся никогда.
+	osutil.EnsureTUIConsole()
 
 	store, err := config.Load()
 	if err != nil {

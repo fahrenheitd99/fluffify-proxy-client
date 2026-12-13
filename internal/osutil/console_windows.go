@@ -3,36 +3,46 @@
 package osutil
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-var (
-	user32                = windows.NewLazySystemDLL("user32.dll")
-	kernel32              = windows.NewLazySystemDLL("kernel32.dll")
-	getConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
-	getConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
-	showWindow            = user32.NewProc("ShowWindow")
-	allocConsole          = kernel32.NewProc("AllocConsole")
-	attachConsole         = kernel32.NewProc("AttachConsole")
-	getStdHandle          = kernel32.NewProc("GetStdHandle")
-)
+var user32DLL = windows.NewLazySystemDLL("user32.dll")
+
+var messageBox = user32DLL.NewProc("MessageBoxW")
+
+var attachConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
+
+var createFileW = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreateFileW")
+
+var setStdHandle = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetStdHandle")
 
 const (
-	attachParentProcess = ^uintptr(0)  // ATTACH_PARENT_PROCESS = DWORD_PTR(-1)
-	stdInputHandle      = ^uintptr(9)  // STD_INPUT_HANDLE  = -10
-	stdOutputHandle     = ^uintptr(10) // STD_OUTPUT_HANDLE = -11
-	stdErrorHandle      = ^uintptr(11) // STD_ERROR_HANDLE  = -12
+	mbIconError   = 0x10
+	mbSystemModal = 0x1000
+	mbTopmost     = 0x40000
+
+	attachParentPS = ^uintptr(2) // ATTACH_PARENT_PROCESS
+
+	stdInput  = ^uintptr(10) // STD_INPUT_HANDLE  = (DWORD)-10
+	stdOutput = ^uintptr(11) // STD_OUTPUT_HANDLE = (DWORD)-11
+	stdError  = ^uintptr(12) // STD_ERROR_HANDLE  = (DWORD)-12
 )
 
 // SetupConsoleFor готовит консоль под режим запуска. Бинарник собран с
 // GUI-подсистемой (без -H=windowsgui консольный exe вспыхивает окном при
 // автозапуске из реестра и в трее), поэтому: фоновые режимы и интерактивные
-// консоль не создают здесь вовсе (TUI выделяет её в последний момент через
-// EnsureInteractiveConsole — окно появляется ровно к старту интерфейса),
-// а CLI-команды присоединяются к консоли терминала, откуда их запустили.
+// консоль не создают вовсе — TUI сам решает, где жить (EnsureTUIConsole:
+// либо консоль родительского терминала, либо новая вкладка Windows
+// Terminal), а CLI-команды присоединяются к консоли терминала, откуда их
+// запустили.
 func SetupConsoleFor(cmd string) {
 	switch cmd {
 	case "tray", "daemon", "daemon-hidden", "open", "win", "tui":
@@ -42,71 +52,152 @@ func SetupConsoleFor(cmd string) {
 	}
 }
 
-// EnsureInteractiveConsole выделяет консоль для TUI, если её нет.
-func EnsureInteractiveConsole() { ensureConsole() }
-
-// ensureConsole выделяет новую консоль, если её нет (запуск двойным кликом
-// или cmd start от LaunchWindow), и привязывает к ней стандартные потоки.
-func ensureConsole() {
-	if hwnd, _, _ := getConsoleWindow.Call(); hwnd != 0 {
-		return
-	}
-	if ret, _, _ := allocConsole.Call(); ret == 0 {
-		return // консоль уже есть или недоступна
+// attachParentConsole присоединяет процесс к консоли родительского
+// терминала (запуск из PowerShell/cmd/Windows Terminal). Возвращает true,
+// если консоль есть и стандартные потоки привязаны к ней.
+func attachParentConsole() bool {
+	if r, _, _ := attachConsole.Call(attachParentPS); r == 0 {
+		return false
 	}
 	redirectStdHandles()
+	return true
 }
 
-// attachParentConsole присоединяет процесс к консоли родительского терминала
-// (cmd/PowerShell), чтобы CLI-команды печатали вывод как раньше.
-func attachParentConsole() {
-	if hwnd, _, _ := getConsoleWindow.Call(); hwnd != 0 {
-		return
-	}
-	if ret, _, _ := attachConsole.Call(attachParentProcess); ret == 0 {
-		return // родитель без консоли — вывод некуда вести
-	}
-	redirectStdHandles()
-}
-
-// redirectStdHandles пересоздаёт os.Stdin/Stdout/Stderr на хэндлах текущей
-// (новой или присоединённой) консоли: Go-глобалы привязаны к хэндлам на
-// старте процесса и без этого указывают в никуда.
+// redirectStdHandles перепривязывает стандартные потоки к консоли,
+// к которой только что прикрепился процесс. Хэндлы нужно открыть заново
+// (CONIN$/CONOUT$) и пересоздать os.Std*, иначе bubbletea будет писать
+// в недействительные хэндлы, захваченные при старте GUI-процесса.
 func redirectStdHandles() {
-	if f := newStdFile(stdInputHandle, "stdin"); f != nil {
-		os.Stdin = f
+	open := func(name string, access uintptr) uintptr {
+		p, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			return 0
+		}
+		var h uintptr
+		createFileW.Call(uintptr(unsafe.Pointer(p)), access,
+			syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, 0,
+			syscall.OPEN_EXISTING, 0, uintptr(unsafe.Pointer(&h)))
+		return h
 	}
-	if f := newStdFile(stdOutputHandle, "stdout"); f != nil {
-		os.Stdout = f
+
+	if h := open("CONIN$", windows.GENERIC_READ); h != 0 {
+		setStdHandle.Call(stdInput, h)
+		os.Stdin = os.NewFile(h, "CONIN$")
 	}
-	if f := newStdFile(stdErrorHandle, "stderr"); f != nil {
-		os.Stderr = f
+	if h := open("CONOUT$", windows.GENERIC_READ|windows.GENERIC_WRITE); h != 0 {
+		setStdHandle.Call(stdOutput, h)
+		setStdHandle.Call(stdError, h)
+		os.Stdout = os.NewFile(h, "CONOUT$")
+		os.Stderr = os.NewFile(h, "CONOUT$")
 	}
 }
 
-func newStdFile(which uintptr, name string) *os.File {
-	h, _, _ := getStdHandle.Call(which)
-	if h == 0 || h == ^uintptr(0) {
-		return nil
+// HideConsoleIfOwned — больше не нужен: консоль никогда не выделяется
+// самим процессом (она либо родительская, либо вкладка Windows Terminal).
+func HideConsoleIfOwned() {}
+
+// HideConsole — no-op по той же причине: у GUI-процесса нет своей консоли.
+func HideConsole() {}
+
+// EnsureTUIConsole готовит окружение для TUI. Если процесс запущен из
+// терминала — TUI работает в его консоли. Если консоли нет (двойной клик,
+// ярлык, автозапуск «С окном») — интерфейс принудительно открывается в
+// новой вкладке Windows Terminal, а текущий процесс завершается.
+func EnsureTUIConsole() {
+	if attachParentConsole() {
+		return
 	}
-	return os.NewFile(h, name)
+	exe, err := os.Executable()
+	if err != nil {
+		showTerminalRequired(fmt.Errorf("не удалось определить путь к бинарнику: %w", err))
+		os.Exit(1)
+	}
+	if launchTUIInTerminal(exe) {
+		os.Exit(0)
+	}
+	showTerminalRequired(nil)
+	os.Exit(1)
 }
 
-// HideConsole прячет консольное окно процесса. Нужно для трея, который
-// автозапуск стартует из реестра: консольный бинарник иначе оставляет окно.
-func HideConsole() {
-	hwnd, _, _ := getConsoleWindow.Call()
-	if hwnd != 0 {
-		showWindow.Call(hwnd, windows.SW_HIDE)
+// OpenTUIWindow открывает TUI в новой вкладке Windows Terminal. Возвращает
+// false, если поддерживаемый терминал не найден (ошибку в этом случае
+// покажет EnsureTUIConsole при повторной попытке запуска TUI).
+func OpenTUIWindow() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
 	}
+	return launchTUIInTerminal(exe)
 }
 
-// HideConsoleIfOwned прячет консоль только если процесс — единственный её
-// владелец, то есть программу запустили двойным кликом, а не из терминала.
-func HideConsoleIfOwned() {
-	var pids [2]uint32
-	n, _, _ := getConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), 2)
-	if n == 1 {
-		HideConsole()
+// findWindowsTerminal ищет wt.exe везде, где он может оказаться:
+// в PATH (scoop/choco/портативная установка) и в каталоге execution
+// aliases пакетов из Microsoft Store (стабильная и preview-версии).
+func findWindowsTerminal() (string, bool) {
+	if p, err := exec.LookPath("wt.exe"); err == nil {
+		return p, true
 	}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		apps := filepath.Join(local, "Microsoft", "WindowsApps")
+		for _, c := range []string{
+			filepath.Join(apps, "wt.exe"),
+			filepath.Join(apps, "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "wt.exe"),
+		} {
+			if _, err := os.Stat(c); err == nil {
+				return c, true
+			}
+		}
+		// На случай других версий пакета (preview, канареечная сборка).
+		if entries, err := os.ReadDir(apps); err == nil {
+			for _, e := range entries {
+				if strings.HasPrefix(strings.ToLower(e.Name()), "microsoft.windowsterminal") {
+					p := filepath.Join(apps, e.Name(), "wt.exe")
+					if _, err := os.Stat(p); err == nil {
+						return p, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// launchTUIInTerminal открывает вкладку Windows Terminal, внутри которой
+// PowerShell запускает TUI. Обёртка из PowerShell обязательна: напрямую
+// запущенный wt процесс консоль-наследник псевдоконсоль не получает,
+// а через powershell TUI унаследует консоль вкладки (AttachConsole).
+func launchTUIInTerminal(exe string) bool {
+	wt, ok := findWindowsTerminal()
+	if !ok {
+		return false
+	}
+	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	if _, err := os.Stat(ps); err != nil {
+		ps = "powershell.exe"
+	}
+	quoted := strings.ReplaceAll(exe, "'", "''")
+	inner := fmt.Sprintf("& '%s' tui", quoted)
+	cmd := exec.Command(wt, "nt", "--title", "Fluffify",
+		ps, "-NoProfile", "-Command", inner)
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	_ = cmd.Process.Release()
+	return true
+}
+
+// showTerminalRequired показывает ошибку: поддерживаемый терминал не найден.
+// GUI-приложение без консоли, поэтому — окно сообщения, а не stderr.
+func showTerminalRequired(cause error) {
+	text := "Для запуска интерфейса Fluffify требуется Windows Terminal.\n\n" +
+		"Windows Terminal входит в состав Windows 11 и доступен в Microsoft Store для Windows 10.\n" +
+		"Установите его и запустите Fluffify снова."
+	if cause != nil {
+		text += "\n\n" + cause.Error()
+	}
+	title := "Fluffify — терминал не найден"
+	tptr, _ := windows.UTF16PtrFromString(title)
+	mptr, _ := windows.UTF16PtrFromString(text)
+	messageBox.Call(0, uintptr(unsafe.Pointer(mptr)), uintptr(unsafe.Pointer(tptr)),
+		mbIconError|mbSystemModal|mbTopmost)
 }

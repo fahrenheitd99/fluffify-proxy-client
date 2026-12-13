@@ -16,5 +16,5 @@ func HideChildConsole(*exec.Cmd) {}
 // SetupConsoleFor — no-op: на Unix консоль всегда принадлежит терминалу.
 func SetupConsoleFor(string) {}
 
-// EnsureInteractiveConsole — no-op по той же причине.
-func EnsureInteractiveConsole() {}
+// EnsureTUIConsole — no-op: на Unix TUI всегда работает в текущем терминале.
+func EnsureTUIConsole() {}
