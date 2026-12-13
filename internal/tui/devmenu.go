@@ -67,10 +67,14 @@ func (m model) handleDevKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.devCursor > 0 {
 			m.devCursor--
+		} else {
+			m.devCursor = n - 1
 		}
 	case "down", "j":
 		if m.devCursor < n-1 {
 			m.devCursor++
+		} else {
+			m.devCursor = 0
 		}
 	case "enter", " ", "right", "l":
 		return m.runDevAction(m.devCursor)

@@ -61,10 +61,14 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.settingsCursor > 0 {
 			m.settingsCursor--
+		} else {
+			m.settingsCursor = totalSettingsItems - 1
 		}
 	case "down", "j":
 		if m.settingsCursor < totalSettingsItems-1 {
 			m.settingsCursor++
+		} else {
+			m.settingsCursor = 0
 		}
 	case "e":
 		switch m.settingsCursor {

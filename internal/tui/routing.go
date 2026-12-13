@@ -131,6 +131,8 @@ func (m model) handleProfilesListKey(key string) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.routingCursor > 0 {
 			m.routingCursor--
+		} else if total > 0 {
+			m.routingCursor = total - 1
 		}
 	case "i":
 		m.jsonImportForm = jsonImportFormState{active: true, asNew: true}
@@ -148,6 +150,8 @@ func (m model) handleProfilesListKey(key string) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		if m.routingCursor < total-1 {
 			m.routingCursor++
+		} else {
+			m.routingCursor = 0
 		}
 	case "enter", "right", "l":
 		switch m.routingCursor {
@@ -221,10 +225,14 @@ func (m model) handleProfileEditKey(key string) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.routingRuleCursor > 0 {
 			m.routingRuleCursor--
+		} else if total > 0 {
+			m.routingRuleCursor = total - 1
 		}
 	case "down", "j":
 		if m.routingRuleCursor < total-1 {
 			m.routingRuleCursor++
+		} else {
+			m.routingRuleCursor = 0
 		}
 	case "i":
 		m.jsonImportForm = jsonImportFormState{active: true, asNew: false, replace: true}
@@ -445,10 +453,14 @@ func (m model) handleProvidersKey(key string) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.routingProvCursor > 0 {
 			m.routingProvCursor--
+		} else if n > 0 {
+			m.routingProvCursor = n - 1
 		}
 	case "down", "j":
 		if m.routingProvCursor < n-1 {
 			m.routingProvCursor++
+		} else {
+			m.routingProvCursor = 0
 		}
 	case "enter", "u":
 		if !m.busy && n > 0 && m.routingProvCursor < n {

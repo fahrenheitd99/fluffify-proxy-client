@@ -577,13 +577,17 @@ func (m model) handleServersKey(key string) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
-			m.clampTreeScroll()
+		} else if len(rows) > 0 {
+			m.cursor = len(rows) - 1
 		}
+		m.clampTreeScroll()
 	case "down", "j":
 		if m.cursor < len(rows)-1 {
 			m.cursor++
-			m.clampTreeScroll()
+		} else if len(rows) > 0 {
+			m.cursor = 0
 		}
+		m.clampTreeScroll()
 	case "ctrl+up", "[":
 		m.jumpSubHeader(rows, -1)
 	case "ctrl+down", "]":
@@ -768,10 +772,14 @@ func (m model) handleSubsKey(key string) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.subCursor > 0 {
 			m.subCursor--
+		} else if len(m.store.Subscriptions) > 0 {
+			m.subCursor = len(m.store.Subscriptions) - 1
 		}
 	case "down", "j":
 		if m.subCursor < len(m.store.Subscriptions)-1 {
 			m.subCursor++
+		} else if len(m.store.Subscriptions) > 0 {
+			m.subCursor = 0
 		}
 	case "a":
 		m.subForm = subFormState{active: true, sendHWID: true}
