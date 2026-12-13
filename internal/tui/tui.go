@@ -202,6 +202,10 @@ type model struct {
 }
 
 func Run(socketPath string) error {
+	// Сборка с GUI-подсистемой: консоль для TUI выделяется в последний момент
+	// — окно появляется ровно тогда, когда интерфейс реально стартует.
+	osutil.EnsureInteractiveConsole()
+
 	store, err := config.Load()
 	if err != nil {
 		return err
@@ -1918,7 +1922,9 @@ func (m model) renderServers(w, h int) string {
 		}
 
 		dot := "  "
-		if isRunning && p.Name == activeName {
+		if isRunning && p.Name == activeName && p.ID == m.store.Settings.ActiveProfileID {
+			dot = styleAccent.Render("● ") // подключённая последняя нода: тот же кружок, но заполненный
+		} else if isRunning && p.Name == activeName {
 			dot = styleGreen.Render("● ")
 		} else if p.ID == m.store.Settings.ActiveProfileID {
 			dot = styleMuted.Render("○ ")

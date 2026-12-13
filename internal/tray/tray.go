@@ -18,8 +18,8 @@ import (
 
 	"fyne.io/systray"
 
-	"xray-tui/internal/autostart"
 	"xray-tui/internal/applog"
+	"xray-tui/internal/autostart"
 	"xray-tui/internal/config"
 	"xray-tui/internal/daemon"
 	"xray-tui/internal/generator"
@@ -61,6 +61,11 @@ func Run(socketPath string) {
 	}
 	defer unlock()
 
+	// Панель задач должна существовать до постановки иконки: при автозапуске
+	// из реестра трей стартует раньше explorer.exe, и без ожидания иконка
+	// не появляется (трей «не запускается»). На живой системе — мгновенно.
+	waitForTaskbar()
+
 	ensureDaemon(socketPath)
 
 	systray.Run(func() {
@@ -78,22 +83,31 @@ func ensureDaemon(socketPath string) {
 	}
 
 	if runtime.GOOS == "windows" {
-		// В Windows демон обязан работать с правами администратора, поэтому
-		// «обычный» демон не запускаем: он поднимется при запуске Fluffify.exe
-		// (запрос UAC) или по действию в трее «Демон от администратора».
+		// В Windows демон обязан работать с правами администратора; при
+		// автозапуске трея окно TUI не открывается, поэтому демона поднимаем
+		// сами — но только когда включено автоподключение: иначе демону при
+		// входе в систему нечего делать. UAC-запрос покажет сам демон
+		// (daemon-hidden), консольных окон при этом не возникает.
+		if store, err := config.Load(); err == nil && store.Settings.AutoConnect {
+			startDaemonDetached()
+			waitForDaemon(client, 3*time.Second) // UAC может висеть дольше — не страшно
+		}
 		return
 	}
 
+	startDaemonDetached()
+	waitForDaemon(client, 1500*time.Millisecond)
+}
+
+// startDaemonDetached поднимает демон в отвязанной фоновой сессии.
+func startDaemonDetached() {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
 	cmd := exec.Command(exe, "daemon")
 	osutil.Detach(cmd)
-	if err := cmd.Start(); err != nil {
-		return
-	}
-	waitForDaemon(client, 1500*time.Millisecond)
+	_ = cmd.Start()
 }
 
 func waitForDaemon(client *ipc.Client, timeout time.Duration) bool {
@@ -659,15 +673,15 @@ func onReady(socketPath string) {
 			case profID := <-selectProfCh:
 				// За время подключения могли накопиться ещё клики — берём только
 				// последний, иначе трей «догонял» старые выборы один за другим.
-				drainProf:
-					for {
-						select {
-						case next := <-selectProfCh:
-							profID = next
-						default:
-							break drainProf
-						}
+			drainProf:
+				for {
+					select {
+					case next := <-selectProfCh:
+						profID = next
+					default:
+						break drainProf
 					}
+				}
 				// Список читаем заново: сервера могли добавить в TUI,
 				// пока трей работал.
 				if store, loadErr := config.Load(); loadErr == nil {
@@ -694,15 +708,15 @@ func onReady(socketPath string) {
 				setRouting(rpID)
 
 			case rpID := <-selectRoutingProfCh:
-				drainRoutingProf:
-					for {
-						select {
-						case next := <-selectRoutingProfCh:
-							rpID = next
-						default:
-							break drainRoutingProf
-						}
+			drainRoutingProf:
+				for {
+					select {
+					case next := <-selectRoutingProfCh:
+						rpID = next
+					default:
+						break drainRoutingProf
 					}
+				}
 				// Профиль роутинга могли удалить/переименовать в TUI, пока
 				// трей работал — проверяем по ID из свежего store.
 				if store, loadErr := config.Load(); loadErr == nil {

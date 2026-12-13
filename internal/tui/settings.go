@@ -175,13 +175,13 @@ func (m model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.notice = "URL пинга: " + shortPingURL(m.store.Settings.PingURL)
 			m.noticeErr = nil
 
-		case 13: // Автозапуск при старте системы
+		case 13: // Автозапуск трея при входе в систему (без окна TUI)
 			target := !m.autostartEnabled
 			if err := autostart.Set(target); err != nil {
 				m.noticeErr = apperr.New("ui", "autostart_failed", err)
 			} else {
 				m.autostartEnabled = target
-				m.notice = "Автозапуск системы: " + onOffLabel(target)
+				m.notice = "Автозапуск в трее: " + onOffLabel(target)
 				m.noticeErr = nil
 			}
 
@@ -487,7 +487,7 @@ func (m model) renderSettings(w, h int) string {
 	appRows := []string{
 		renderSettingRow("Сортировка по пингу", onOffLabel(m.store.Settings.AutoSortPing), m.settingsCursor == 11, innerW),
 		renderSettingRow("URL пинга (HEAD)", shortPingURL(m.store.Settings.PingURL), m.settingsCursor == 12, innerW),
-		renderSettingRow("Автозапуск системы", onOffLabel(m.autostartEnabled), m.settingsCursor == 13, innerW),
+		renderSettingRow("Автозапуск в трее", onOffLabel(m.autostartEnabled), m.settingsCursor == 13, innerW),
 		renderSettingRow("Автоподключение", onOffLabel(m.store.Settings.AutoConnect), m.settingsCursor == 14, innerW),
 		renderSettingRow("Тема оформления", themeLabel(m.store.Settings.Theme), m.settingsCursor == 15, innerW),
 		renderSettingRow("Акцентный цвет", accentLabel(m.store.Settings.AccentColor), m.settingsCursor == 16, innerW),

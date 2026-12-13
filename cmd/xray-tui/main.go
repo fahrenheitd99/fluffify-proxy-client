@@ -21,8 +21,8 @@ import (
 	"xray-tui/internal/about"
 	"xray-tui/internal/autostart"
 	"xray-tui/internal/config"
-	"xray-tui/internal/devterm"
 	"xray-tui/internal/daemon"
+	"xray-tui/internal/devterm"
 	"xray-tui/internal/generator"
 	"xray-tui/internal/geo"
 	"xray-tui/internal/ipc"
@@ -34,15 +34,20 @@ import (
 )
 
 func main() {
-	// В Windows включает ANSI-режим и UTF-8: без этого кадры TUI «плывут».
-	osutil.EnableVirtualTerminal()
-
 	cmd := "open"
 	var args []string
 	if len(os.Args) >= 2 {
 		cmd = os.Args[1]
 		args = os.Args[2:]
 	}
+
+	// Бинарник собран с GUI-подсистемой: консоль под режим запуска выделяется
+	// тут (интерактив) или присоединяется к терминалу (CLI); трей/демон живут
+	// вовсе без консольных окон — мигания при автозапуске больше нет.
+	osutil.SetupConsoleFor(cmd)
+
+	// В Windows включает ANSI-режим и UTF-8: без этого кадры TUI «плывут».
+	osutil.EnableVirtualTerminal()
 
 	if err := run(cmd, args); err != nil {
 		fmt.Fprintf(os.Stderr, "ошибка: %v\n", err)

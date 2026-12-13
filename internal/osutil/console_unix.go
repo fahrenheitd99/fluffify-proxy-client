@@ -12,3 +12,9 @@ func HideConsoleIfOwned() {}
 
 // HideChildConsole — no-op: на Unix дочерние процессы не создают окон.
 func HideChildConsole(*exec.Cmd) {}
+
+// SetupConsoleFor — no-op: на Unix консоль всегда принадлежит терминалу.
+func SetupConsoleFor(string) {}
+
+// EnsureInteractiveConsole — no-op по той же причине.
+func EnsureInteractiveConsole() {}
