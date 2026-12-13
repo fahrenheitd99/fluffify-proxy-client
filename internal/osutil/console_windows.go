@@ -16,19 +16,21 @@ import (
 
 var user32DLL = windows.NewLazySystemDLL("user32.dll")
 
+var kernel32DLL = windows.NewLazySystemDLL("kernel32.dll")
+
 var messageBox = user32DLL.NewProc("MessageBoxW")
 
-var getConsoleWindow = user32DLL.NewProc("GetConsoleWindow")
+var getConsoleWindow = kernel32DLL.NewProc("GetConsoleWindow")
 
-var attachConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
+var attachConsole = kernel32DLL.NewProc("AttachConsole")
 
-var allocConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("AllocConsole")
+var allocConsole = kernel32DLL.NewProc("AllocConsole")
 
-var getStdHandle = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetStdHandle")
+var getStdHandle = kernel32DLL.NewProc("GetStdHandle")
 
-var createFileW = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreateFileW")
+var createFileW = kernel32DLL.NewProc("CreateFileW")
 
-var setStdHandle = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetStdHandle")
+var setStdHandle = kernel32DLL.NewProc("SetStdHandle")
 
 const (
 	mbIconError   = 0x10
