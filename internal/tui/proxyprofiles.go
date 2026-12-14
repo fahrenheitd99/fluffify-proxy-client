@@ -216,9 +216,9 @@ func (m model) ppOutboundLabel(out string) string {
 		return "BLOCK"
 	case strings.HasPrefix(out, "sv:"):
 		if name := m.ppOutName(out); name != "" {
-			return "SRV · " + name
+			return "PRX · " + name
 		}
-		return "SRV · сервер не найден, перезадай"
+		return "PRX · сервер не найден, перезадай"
 	default:
 		return "неизвестный аутбаунд, перезадай"
 	}
@@ -397,7 +397,7 @@ func (m *model) ppStepOutbound(ruleIdx int, fromForm bool, forward bool) bool {
 }
 
 // ppBadge — бейдж действия в списке правил: DIR/BLK как в глобальном
-// роутинге, SRV — для ссылок на серверы профиля; осиротевшая ссылка
+// роутинге, PRX — для ссылок на серверы профиля; осиротевшая ссылка
 // (сервер удалён) помечается ⚠ — правило нужно перезадать. Мусорные
 // теги старых версий ("proxy" и пр.) тоже помечаются ⚠.
 func ppBadge(out string, pp *config.ProxyProfile) string {
@@ -409,10 +409,10 @@ func ppBadge(out string, pp *config.ProxyProfile) string {
 		id := strings.TrimPrefix(out, "sv:")
 		for i := range pp.Servers {
 			if pp.Servers[i].ID == id {
-				return styleAccent.Render("SRV")
+				return styleAccent.Render("PRX")
 			}
 		}
-		return styleYellow.Render("SRV·⚠")
+		return styleYellow.Render("PRX·⚠")
 	}
 	return styleYellow.Render("OUT·⚠")
 }
