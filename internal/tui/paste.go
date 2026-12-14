@@ -98,6 +98,25 @@ func (m *model) markFieldPasted() {
 		}
 	case m.settingsForm.kind != sFormNone:
 		m.settingsForm.valuePasted = true
+	case m.ppForm.active:
+		switch m.ppForm.step {
+		case 0:
+			m.ppForm.namePasted = true
+		case 1:
+			m.ppForm.uaPasted = true
+		case 3:
+			m.ppForm.hwidPasted = true
+		}
+	case m.ppOpen != nil && m.ppSubForm.active:
+		if m.ppSubForm.step == 0 {
+			m.ppSubForm.urlPasted = true
+		}
+	case m.ppOpen != nil && m.ppNodeForm.active:
+		m.ppNodeForm.pasted = true
+	case m.ppOpen != nil && m.ppRuleForm.active:
+		if m.ppRuleForm.step == 1 {
+			m.ppRuleForm.valuePasted = true
+		}
 	}
 }
 
@@ -109,4 +128,10 @@ func (m *model) clearFieldPasted() {
 	m.jsonImportForm.inputPasted = false
 	m.ruleForm.jsonPasted = false
 	m.settingsForm.valuePasted = false
+	m.ppForm.namePasted = false
+	m.ppForm.uaPasted = false
+	m.ppForm.hwidPasted = false
+	m.ppSubForm.urlPasted = false
+	m.ppNodeForm.pasted = false
+	m.ppRuleForm.valuePasted = false
 }

@@ -21,9 +21,8 @@ import (
 
 // --- Состояние ---
 
-// ppFormState — форма создания/редактирования изолированного профиля:
-// имя, User-Agent и HWID принадлежат профилю, глобальные настройки не
-// используются.
+// ppFormState — форма создания изолированного профиля: имя, User-Agent
+// и HWID принадлежат профилю и не берутся из глобальных настроек.
 type ppFormState struct {
 	active     bool
 	step       int // 0=имя, 1=UA, 2=HWID вкл/выкл, 3=свой HWID
@@ -32,6 +31,10 @@ type ppFormState struct {
 	sendHWID   bool
 	customHWID string
 	editID     string // "" — создание
+
+	namePasted bool
+	uaPasted   bool
+	hwidPasted bool
 }
 
 type ppSubFormState struct {
@@ -39,11 +42,15 @@ type ppSubFormState struct {
 	step   int // 0=URL, 1=имя
 	url    string
 	name   string
+
+	urlPasted bool
 }
 
 type ppNodeFormState struct {
 	active bool
 	uri    string
+
+	pasted bool
 }
 
 type ppRuleFormState struct {
@@ -51,14 +58,15 @@ type ppRuleFormState struct {
 	step   int // 0=тип, 1=значение
 	kind   int // 0=домены, 1=IP, 2=порт
 	value  string
+
+	valuePasted bool
 }
 
 // ppOutPicker — модальное окно выбора аутбаунда правила: direct/block
 // сверху, ниже — серверы этого профиля (включая группы подписок).
 type ppOutPicker struct {
 	active  bool
-	ruleIdx int // индекс правила в ppOpen.Rules (-1 — новое правило)
-	draft   *config.RoutingRule
+	ruleIdx int // индекс правила в ppOpen.Rules
 	cursor  int
 }
 
@@ -67,9 +75,15 @@ type ppRow struct {
 	title     string
 	serverIdx int    // индекс в ppOpen.Servers (-1 — не сервер)
 	ruleIdx   int    // индекс в ppOpen.Rules (-1)
-	pickIdx   int    // индекс кликабельной строки модалки (-1)
-	groupID   string // для заголовков групп
+	groupID   string // для заголовков групп / direct|block в модалке
 	info      *config.SubInfo
+	pickIdx   int // позиция строки в модалке аутбаунда (-1 — не выбор)
+}
+
+// proxySubsDone — результат обновления подписок изолированного профиля.
+type proxySubsDone struct {
+	err error
+	pp  config.ProxyProfile
 }
 
 // --- Хелперы ---
@@ -121,35 +135,37 @@ func (m model) ppOpenIdx() int {
 	return -1
 }
 
-// ppExtract — печатный ввод из строковой клавиши для форм профилей.
-func ppExtract(key string) string {
-	if key == " " {
-		return " "
+// ppInForm — открыт ли какой-то модальный ввод профильного экрана.
+func (m model) ppInForm() bool {
+	if m.ppForm.active {
+		return true
 	}
-	if len([]rune(key)) == 1 {
-		return sanitizeInput(key)
+	if m.ppOpen == nil {
+		return false
 	}
-	return ""
+	return m.ppOutPicker.active || m.ppRuleForm.active ||
+		m.ppSubForm.active || m.ppNodeForm.active
 }
 
 // --- Клавиатура: вкладка «Профили прокси» ---
 
-func (m model) handleProfilesKey(key string) (tea.Model, tea.Cmd) {
+func (m model) handleProfilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
 	if m.ppForm.active {
-		return m.handlePPFormKey(key)
+		return m.handlePPFormKey(msg)
 	}
 	if m.ppOpen != nil {
 		if m.ppOutPicker.active {
 			return m.handleOutPickerKey(key)
 		}
 		if m.ppRuleForm.active {
-			return m.handlePPRuleFormKey(key)
+			return m.handlePPRuleFormKey(msg)
 		}
 		if m.ppSubForm.active {
-			return m.handlePPSubFormKey(key)
+			return m.handlePPSubFormKey(msg)
 		}
 		if m.ppNodeForm.active {
-			return m.handlePPNodeFormKey(key)
+			return m.handlePPNodeFormKey(msg)
 		}
 		return m.handlePPOpenKey(key)
 	}
@@ -326,29 +342,28 @@ func (m model) ppDeleteServer(idx int) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// --- Форма профиля (имя / UA / HWID) ---
+// --- Форма профиля (имя / UA / HWID) — все поля сразу ---
 
-func (m model) handlePPFormKey(key string) (tea.Model, tea.Cmd) {
+func (m model) handlePPFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	f := m.ppForm
+	key := msg.String()
+
 	switch key {
 	case "esc":
 		m.ppForm = ppFormState{}
-	case "left":
+		return m, nil
+	case "up":
 		if f.step > 0 {
 			f.step--
 		}
-	case "right":
+		m.ppForm = f
+		return m, nil
+	case "down":
 		if f.step < 3 {
 			f.step++
 		}
-	case " ":
-		if f.step == 2 {
-			f.sendHWID = !f.sendHWID
-		} else if f.step == 0 {
-			f.name += " "
-		} else if f.step == 1 {
-			f.ua += " "
-		}
+		m.ppForm = f
+		return m, nil
 	case "enter":
 		if f.step == 0 && strings.TrimSpace(f.name) == "" {
 			m.noticeErr = apperr.New("ui", "form_url", nil)
@@ -356,37 +371,26 @@ func (m model) handlePPFormKey(key string) (tea.Model, tea.Cmd) {
 		}
 		if f.step < 3 {
 			f.step++
+			m.ppForm = f
 			return m, nil
 		}
-		if f.editID == "" {
-			pp := config.ProxyProfile{
-				ID:         config.NewID(),
-				Name:       strings.TrimSpace(f.name),
-				UserAgent:  strings.TrimSpace(f.ua),
-				SendHWID:   f.sendHWID,
-				CustomHWID: strings.TrimSpace(f.customHWID),
-			}
-			_ = config.SaveProxyProfile(&pp)
-		} else {
-			for i := range m.pps {
-				if m.pps[i].ID == f.editID {
-					m.pps[i].Name = strings.TrimSpace(f.name)
-					m.pps[i].UserAgent = strings.TrimSpace(f.ua)
-					m.pps[i].SendHWID = f.sendHWID
-					m.pps[i].CustomHWID = strings.TrimSpace(f.customHWID)
-					_ = config.SaveProxyProfile(&m.pps[i])
-					if m.ppOpen != nil && m.ppOpen.ID == f.editID {
-						pp := m.pps[i]
-						m.ppOpen = &pp
-					}
-					break
-				}
-			}
-		}
+		m.ppSaveForm(f)
 		m.ppForm = ppFormState{}
-		m.refreshPPs()
 		m.notice = "Профиль сохранён"
 		m.noticeErr = nil
+		return m, nil
+	case "left", "right":
+		if f.step == 2 {
+			f.sendHWID = !f.sendHWID
+		}
+		m.ppForm = f
+		return m, nil
+	case " ":
+		if f.step == 2 {
+			f.sendHWID = !f.sendHWID
+			m.ppForm = f
+			return m, nil
+		}
 	case "backspace":
 		switch f.step {
 		case 0:
@@ -396,39 +400,76 @@ func (m model) handlePPFormKey(key string) (tea.Model, tea.Cmd) {
 		case 3:
 			f.customHWID = trimLastRune(f.customHWID)
 		}
-	default:
-		if f.step == 0 || f.step == 1 || f.step == 3 {
-			if add := ppExtract(key); add != "" {
-				switch f.step {
-				case 0:
-					f.name += add
-				case 1:
-					f.ua += add
-				case 3:
-					f.customHWID += strings.TrimSpace(add)
-				}
-			}
+		m.ppForm = f
+		return m, nil
+	}
+
+	// Печатный ввод и вставка (в т.ч. скопированный текст пачкой рун).
+	if add := extractInputText(msg); add != "" {
+		switch f.step {
+		case 0:
+			f.name += add
+		case 1:
+			f.ua += add
+		case 3:
+			f.customHWID += add
 		}
 	}
 	m.ppForm = f
 	return m, nil
 }
 
+func (m *model) ppSaveForm(f ppFormState) {
+	if f.editID == "" {
+		pp := config.ProxyProfile{
+			ID:         config.NewID(),
+			Name:       strings.TrimSpace(f.name),
+			UserAgent:  strings.TrimSpace(f.ua),
+			SendHWID:   f.sendHWID,
+			CustomHWID: strings.TrimSpace(f.customHWID),
+		}
+		_ = config.SaveProxyProfile(&pp)
+	} else {
+		for i := range m.pps {
+			if m.pps[i].ID == f.editID {
+				m.pps[i].Name = strings.TrimSpace(f.name)
+				m.pps[i].UserAgent = strings.TrimSpace(f.ua)
+				m.pps[i].SendHWID = f.sendHWID
+				m.pps[i].CustomHWID = strings.TrimSpace(f.customHWID)
+				_ = config.SaveProxyProfile(&m.pps[i])
+				if m.ppOpen != nil && m.ppOpen.ID == f.editID {
+					pp := m.pps[i]
+					m.ppOpen = &pp
+				}
+				break
+			}
+		}
+	}
+	m.refreshPPs()
+}
+
 // --- Форма подписки профиля ---
 
-func (m model) handlePPSubFormKey(key string) (tea.Model, tea.Cmd) {
+func (m model) handlePPSubFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	f := m.ppSubForm
+	key := msg.String()
+
 	switch key {
 	case "esc":
 		m.ppSubForm = ppSubFormState{}
+		return m, nil
 	case "up":
 		if f.step > 0 {
 			f.step--
 		}
+		m.ppSubForm = f
+		return m, nil
 	case "down":
 		if f.step < 1 {
 			f.step++
 		}
+		m.ppSubForm = f
+		return m, nil
 	case "enter":
 		if f.step == 0 {
 			if strings.TrimSpace(f.url) == "" {
@@ -436,6 +477,7 @@ func (m model) handlePPSubFormKey(key string) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			f.step = 1
+			m.ppSubForm = f
 			return m, nil
 		}
 		sub := config.Subscription{
@@ -458,13 +500,15 @@ func (m model) handlePPSubFormKey(key string) (tea.Model, tea.Cmd) {
 		} else {
 			f.name = trimLastRune(f.name)
 		}
-	default:
-		if add := ppExtract(key); add != "" {
-			if f.step == 0 {
-				f.url += strings.TrimSpace(add)
-			} else {
-				f.name += add
-			}
+		m.ppSubForm = f
+		return m, nil
+	}
+
+	if add := extractInputText(msg); add != "" {
+		if f.step == 0 {
+			f.url += add
+		} else {
+			f.name += add
 		}
 	}
 	m.ppSubForm = f
@@ -473,11 +517,14 @@ func (m model) handlePPSubFormKey(key string) (tea.Model, tea.Cmd) {
 
 // --- Форма ручного узла профиля ---
 
-func (m model) handlePPNodeFormKey(key string) (tea.Model, tea.Cmd) {
+func (m model) handlePPNodeFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	f := m.ppNodeForm
+	key := msg.String()
+
 	switch key {
 	case "esc":
 		m.ppNodeForm = ppNodeFormState{}
+		return m, nil
 	case "enter":
 		uri := strings.TrimSpace(f.uri)
 		if uri == "" {
@@ -503,12 +550,15 @@ func (m model) handlePPNodeFormKey(key string) (tea.Model, tea.Cmd) {
 		m.ppNodeForm = ppNodeFormState{}
 		m.notice = "Сервер добавлен в профиль"
 		m.noticeErr = nil
+		return m, nil
 	case "backspace":
 		f.uri = trimLastRune(f.uri)
-	default:
-		if add := ppExtract(key); add != "" {
-			f.uri += strings.TrimSpace(add)
-		}
+		m.ppNodeForm = f
+		return m, nil
+	}
+
+	if add := extractInputText(msg); add != "" {
+		f.uri += add
 	}
 	m.ppNodeForm = f
 	return m, nil
@@ -516,18 +566,38 @@ func (m model) handlePPNodeFormKey(key string) (tea.Model, tea.Cmd) {
 
 // --- Форма правила профиля ---
 
-func (m model) handlePPRuleFormKey(key string) (tea.Model, tea.Cmd) {
+func (m model) handlePPRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	f := m.ppRuleForm
+	key := msg.String()
+
 	switch key {
 	case "esc":
 		m.ppRuleForm = ppRuleFormState{}
+		return m, nil
+	case "up":
+		if f.step > 0 {
+			f.step--
+		}
+		m.ppRuleForm = f
+		return m, nil
+	case "down":
+		if f.step < 1 {
+			f.step++
+		}
+		m.ppRuleForm = f
+		return m, nil
 	case "left":
 		f.kind = (f.kind + 2) % 3
+		m.ppRuleForm = f
+		return m, nil
 	case "right":
 		f.kind = (f.kind + 1) % 3
+		m.ppRuleForm = f
+		return m, nil
 	case "enter":
 		if f.step == 0 {
 			f.step = 1
+			m.ppRuleForm = f
 			return m, nil
 		}
 		if strings.TrimSpace(f.value) == "" {
@@ -548,25 +618,23 @@ func (m model) handlePPRuleFormKey(key string) (tea.Model, tea.Cmd) {
 		case 2:
 			rule.Port = strings.TrimSpace(f.value)
 		}
-		// Новый правило: аутбаунд выбирается модальным окном (direct/block/
-		// серверы профиля), после выбора правило добавляется.
 		m.ppOpen.Rules = append(m.ppOpen.Rules, rule)
 		m.ppSave()
 		m.ppRuleForm = ppRuleFormState{}
-		m.ppOutPicker = ppOutPicker{
-			active:  true,
-			ruleIdx: len(m.ppOpen.Rules) - 1,
-		}
+		// Аутбаунд нового правила выбирается модальным окном.
+		m.ppOutPicker = ppOutPicker{active: true, ruleIdx: len(m.ppOpen.Rules) - 1}
 		return m, nil
 	case "backspace":
 		if f.step == 1 {
 			f.value = trimLastRune(f.value)
+			m.ppRuleForm = f
+			return m, nil
 		}
-	default:
-		if f.step == 1 {
-			if add := ppExtract(key); add != "" {
-				f.value += strings.TrimSpace(add)
-			}
+	}
+
+	if f.step == 1 {
+		if add := extractInputText(msg); add != "" {
+			f.value += add
 		}
 	}
 	m.ppRuleForm = f
@@ -604,9 +672,6 @@ func (m model) handleOutPickerKey(key string) (tea.Model, tea.Cmd) {
 	p := m.ppOutPicker
 	switch key {
 	case "esc":
-		if p.ruleIdx >= 0 && p.ruleIdx < len(m.ppOpen.Rules) && p.draft == nil {
-			// Отмена выбора у существующего правила — просто закрыть.
-		}
 		m.ppOutPicker = ppOutPicker{}
 		return m, nil
 	case "up", "k":
@@ -844,18 +909,13 @@ func (m model) connectProxyCmd(pp config.ProxyProfile) tea.Cmd {
 }
 
 // syncProxySubsCmd — обновление всех подписок профиля (UA/HWID — собственные
-// значения профиля, глобальные настройки не используются).
+// значения профиля).
 func (m model) syncProxySubsCmd() tea.Cmd {
 	pp := *m.ppOpen
 	return func() tea.Msg {
 		err := syncProxyProfileSubs(&pp)
 		return proxySubsDone{err: err, pp: pp}
 	}
-}
-
-type proxySubsDone struct {
-	pp  config.ProxyProfile
-	err error
 }
 
 func syncProxyProfileSubs(pp *config.ProxyProfile) error {
@@ -947,7 +1007,7 @@ func (m model) renderProfiles(w, h int) string {
 
 func (m model) renderPPList(w, h int) string {
 	if len(m.pps) == 0 {
-		return padLines([]string{"", styleMuted.Render("  Профилей пока нет. Нажми 'a' чтобы создать.")}, h)
+		return padLines([]string{"", styleMuted.Render("  Профилей пока нет.")}, h)
 	}
 
 	lines := make([]string, 0, h)
@@ -972,7 +1032,6 @@ func (m model) renderPPList(w, h int) string {
 		}
 		lines = append(lines, line, "")
 	}
-	lines = append(lines, styleMuted.Render("  Enter — вкл/выкл · e — открыть · a — создать · d — удалить"))
 	return padLines(lines, h)
 }
 
@@ -988,15 +1047,13 @@ func (m model) renderPPOpen(w, h int) string {
 		}
 	}
 
-	lines := []string{" " + uiutil.Display(m.ppOpen.Name) + "  " +
-		styleMuted.Render("(Tab — переключить, esc — назад)")}
-	lines = append(lines, " "+strings.Join(tparts, "  "), "")
+	lines := []string{" " + uiutil.Display(m.ppOpen.Name), " " + strings.Join(tparts, "  "), ""}
 
 	rows := m.ppRows()
 	if len(rows) == 0 {
-		empty := "  Серверов нет. 'a' — подписка профиля, 'n' — ссылка."
+		empty := "  Серверов нет."
 		if m.ppTab == 1 {
-			empty = "  Правил нет. Нажми 'a' чтобы добавить."
+			empty = "  Правил нет."
 		}
 		lines = append(lines, styleMuted.Render(empty))
 		return padLines(lines, h)
@@ -1030,11 +1087,9 @@ func (m model) renderPPOpen(w, h int) string {
 			if selected {
 				prefix = styleAccent.Render("┃")
 			}
-			rightMeta := fmt.Sprintf("[%d]", len(rows)-pos-1)
+			rightMeta := fmt.Sprintf("[%d]", countGroup(rows, row.groupID))
 			if row.info != nil {
 				rightMeta = fmt.Sprintf("%s · [%d]", formatSubCompact(row.info), countGroup(rows, row.groupID))
-			} else {
-				rightMeta = fmt.Sprintf("[%d]", countGroup(rows, row.groupID))
 			}
 			line := clipLine(fmt.Sprintf("%s%s%s%s", prefix, arrow,
 				styleTitle.Render(row.title), styleMuted.Render(" "+rightMeta+" ")), w)
@@ -1089,12 +1144,6 @@ func (m model) renderPPOpen(w, h int) string {
 		}
 		lines = append(lines, line)
 	}
-
-	hint := "  Enter — выбрать · a — подписка · n — ссылка · r — обновить · d — удалить"
-	if m.ppTab == 1 {
-		hint = "  Enter — аутбаунд · space — вкл/выкл · a — правило · d — удалить"
-	}
-	lines = append(lines, styleMuted.Render(hint))
 	return padLines(lines, h)
 }
 
@@ -1108,15 +1157,28 @@ func countGroup(rows []ppRow, groupID string) int {
 	return n
 }
 
+// renderBoxForm — окно формы в стиле добавления подписки: рамка с заголовком
+// внутри, поля, короткая подсказка внизу.
+func renderBoxForm(w, h int, title string, rows []string, hint string) string {
+	innerW := maxInt(20, w-4)
+	box := renderBox(" ", rows, w)
+	boxLines := strings.Split(box, "\n")
+	if len(boxLines) > 2 {
+		hdr := styleTitle.Render(title)
+		pad := maxInt(0, innerW-termWidth(hdr))
+		bdr := lipgloss.NewStyle().Foreground(colorBorder).Render("│")
+		boxLines[1] = bdr + " " + hdr + strings.Repeat(" ", pad) + " " + bdr
+	}
+	lines := append([]string{""}, boxLines...)
+	if hint != "" {
+		lines = append(lines, "", clipLine(styleMuted.Render(hint), w))
+	}
+	return padLines(lines, h)
+}
+
 func (m model) renderOutPicker(w, h int) string {
 	rows := m.ppPickerRows()
-	innerW := maxInt(24, w-8)
-	maxName := len("Серверы профиля")
-	for _, r := range rows {
-		if l := termWidth(uiutil.Display(r.title)); l > maxName {
-			maxName = l
-		}
-	}
+	innerW := maxInt(24, w-4)
 
 	var body []string
 	for i, row := range rows {
@@ -1136,48 +1198,7 @@ func (m model) renderOutPicker(w, h int) string {
 		}
 		body = append(body, line)
 	}
-
-	title := styleAccent.Render("Аутбаунд правила")
-	help := styleMuted.Render("  Enter / двойной клик — выбрать · Esc — отмена")
-	panel := append([]string{title, ""}, body...)
-	panel = append(panel, "", help)
-
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(styleAccent.GetForeground()).
-		Width(innerW + 2).
-		Render(strings.Join(panel, "\n"))
-
-	return padCenterLines(strings.Split(box, "\n"), w, h)
-}
-
-func padCenterLines(lines []string, w, h int) string {
-	padded := make([]string, 0, h)
-	top := (h - len(lines)) / 2
-	if top < 1 {
-		top = 1
-	}
-	for i := 0; i < top && len(padded) < h; i++ {
-		padded = append(padded, "")
-	}
-	for _, l := range lines {
-		if len(padded) >= h {
-			break
-		}
-		padded = append(padded, clipLine(centerLine(l, w), w))
-	}
-	for len(padded) < h {
-		padded = append(padded, "")
-	}
-	return strings.Join(padded, "\n")
-}
-
-func centerLine(s string, w int) string {
-	pad := (w - termWidth(s)) / 2
-	if pad < 0 {
-		pad = 0
-	}
-	return strings.Repeat(" ", pad) + s
+	return renderBoxForm(w, h, "Аутбаунд правила", body, "")
 }
 
 func (m model) renderPPForm(w, h int) string {
@@ -1185,41 +1206,25 @@ func (m model) renderPPForm(w, h int) string {
 	bar := styleAccent.Render("█")
 	f := m.ppForm
 
+	nameVal := fieldValue(f.name, f.namePasted)
+	uaVal := fieldValue(f.ua, f.uaPasted)
+	hwidVal := fieldValue(f.customHWID, f.hwidPasted)
+	if f.step == 0 {
+		nameVal += bar
+	}
+	if f.step == 1 {
+		uaVal += bar
+	}
+	if f.step == 3 {
+		hwidVal += bar
+	}
+
 	var rows []string
-	hwStr := "выкл"
-	hwStyle := styleMuted
-	if f.sendHWID {
-		hwStr = "вкл"
-		hwStyle = styleAccent
-	}
-
-	hwidVal := f.customHWID
-	if hwidVal == "" {
-		hwidVal = "(сгенерировать автоматически)"
-	}
-
-	switch f.step {
-	case 0:
-		rows = append(rows, wrapField("Название профиля", f.name+bar, true, innerW)...)
-	case 1:
-		rows = append(rows, wrapField("Название", f.name, false, innerW)...)
-		rows = append(rows, wrapField("User-Agent профиля", f.ua+bar, true, innerW)...)
-	case 2:
-		rows = append(rows, wrapField("Название", f.name, false, innerW)...)
-		rows = append(rows, wrapField("User-Agent", f.ua, false, innerW)...)
-		rows = append(rows, wrapField("Отправлять HWID", hwStyle.Render(hwStr)+"  (space — переключить)", true, innerW)...)
-	default:
-		rows = append(rows, wrapField("Название", f.name, false, innerW)...)
-		rows = append(rows, wrapField("User-Agent", f.ua, false, innerW)...)
-		rows = append(rows, wrapField("HWID", hwStyle.Render(hwStr), false, innerW)...)
-		rows = append(rows, wrapField("Свой HWID", f.customHWID+bar, true, innerW)...)
-	}
-
-	lines := []string{"", styleTitle.Render("Новый профиль прокси"), "",
-		styleMuted.Render("  Значения принадлежат профилю и не берутся из глобальных настроек."), ""}
-	lines = append(lines, rows...)
-	lines = append(lines, "", styleMuted.Render("  Enter — далее · ←→ шаг · Esc — отмена"))
-	return padLines(lines, h)
+	rows = append(rows, wrapField("1. Название", nameVal, f.step == 0, innerW)...)
+	rows = append(rows, wrapField("2. User-Agent", uaVal, f.step == 1, innerW)...)
+	rows = append(rows, renderFormField("3. HWID (←/→)", "["+onOffLabel(f.sendHWID)+"]", f.step == 2, innerW))
+	rows = append(rows, wrapField("4. Свой HWID", hwidVal, f.step == 3, innerW)...)
+	return renderBoxForm(w, h, "Новый профиль прокси", rows, "  ↑↓ поля · Enter — далее / создать · Esc")
 }
 
 func (m model) renderPPSubForm(w, h int) string {
@@ -1227,16 +1232,22 @@ func (m model) renderPPSubForm(w, h int) string {
 	bar := styleAccent.Render("█")
 	f := m.ppSubForm
 
-	var rows []string
+	urlVal := fieldValue(f.url, f.urlPasted)
+	nameVal := sanitizeInput(f.name)
 	if f.step == 0 {
-		rows = append(rows, wrapField("URL подписки", f.url+bar, true, innerW)...)
-	} else {
-		rows = append(rows, wrapField("URL", f.url, false, innerW)...)
-		rows = append(rows, wrapField("Название (необязательно)", f.name+bar, true, innerW)...)
+		urlVal += bar
 	}
+	if f.step == 1 {
+		nameVal += bar
+	}
+
+	var rows []string
+	rows = append(rows, wrapField("1. Ссылка или подписка", urlVal, f.step == 0, innerW)...)
+	rows = append(rows, wrapField("2. Имя (опц.)", nameVal, f.step == 1, innerW)...)
+
 	ua := m.ppOpen.UserAgent
 	if ua == "" {
-		ua = "(по умолчанию)"
+		ua = "по умолчанию"
 	}
 	hwid := "выкл"
 	if m.ppOpen.SendHWID {
@@ -1245,27 +1256,19 @@ func (m model) renderPPSubForm(w, h int) string {
 			hwid = "авто"
 		}
 	}
-	lines := []string{"", styleTitle.Render("Подписка профиля " + m.ppOpen.Name), ""}
-	lines = append(lines, rows...)
-	lines = append(lines, "",
-		styleMuted.Render("  UA:   "+ua),
-		styleMuted.Render("  HWID: "+hwid+"  (из профиля)"),
-		"",
-		styleMuted.Render("  Enter — далее · Esc — отмена"))
-	return padLines(lines, h)
+	rows = append(rows, "", styleMuted.Render(fmt.Sprintf("   UA: %s · HWID: %s", ua, hwid)))
+	return renderBoxForm(w, h, "Подписка профиля "+uiutil.Display(m.ppOpen.Name), rows, "  ↑↓ поля · Enter — далее / добавить · Esc")
 }
 
 func (m model) renderPPNodeForm(w, h int) string {
 	innerW := maxInt(20, w-4)
 	bar := styleAccent.Render("█")
-	val := m.ppNodeForm.uri
+	val := fieldValue(m.ppNodeForm.uri, m.ppNodeForm.pasted)
 	if runes := []rune(val); len(runes) > 220 {
 		val = "…" + string(runes[len(runes)-220:])
 	}
-	lines := []string{"", styleTitle.Render("Добавить сервер в профиль"), ""}
-	lines = append(lines, wrapField("Ссылка (vless://, hy2:// …)", val+bar, true, innerW)...)
-	lines = append(lines, "", styleMuted.Render("  Enter — добавить · Esc — отмена"))
-	return padLines(lines, h)
+	rows := wrapField("Ссылка (vless://, hy2:// …)", val+bar, true, innerW)
+	return renderBoxForm(w, h, "Сервер в профиль", rows, "  Enter — добавить · Esc")
 }
 
 func (m model) renderPPRuleForm(w, h int) string {
@@ -1273,28 +1276,13 @@ func (m model) renderPPRuleForm(w, h int) string {
 	bar := styleAccent.Render("█")
 	f := m.ppRuleForm
 
-	kinds := []string{"Домены", "IP", "Порт"}
-	var kindParts []string
-	for i, k := range kinds {
-		if f.kind == i {
-			kindParts = append(kindParts, styleAccent.Render("["+k+"]"))
-		} else {
-			kindParts = append(kindParts, styleMuted.Render("["+k+"]"))
-		}
+	valVal := fieldValue(f.value, f.valuePasted)
+	if f.step == 1 {
+		valVal += bar
 	}
 
 	var rows []string
-	if f.step == 0 {
-		rows = append(rows, "  "+strings.Join(kindParts, "  ")+"  "+styleMuted.Render("(←→)"))
-	} else {
-		rows = append(rows, "  "+strings.Join(kindParts, "  "))
-		rows = append(rows, wrapField("Значения (через запятую)", f.value+bar, true, innerW)...)
-	}
-	lines := []string{"", styleTitle.Render("Новое правило профиля"), ""}
-	lines = append(lines, rows...)
-	lines = append(lines, "",
-		styleMuted.Render("  Аутбаунд выбирается в следующем окне: direct/block/серверы профиля"),
-		"",
-		styleMuted.Render("  Enter — далее · ←→ тип · Esc — отмена"))
-	return padLines(lines, h)
+	rows = append(rows, renderFormField("1. Тип (←/→)", "["+ruleKindName(f.kind)+"]", f.step == 0, innerW))
+	rows = append(rows, wrapField("2. Значения (через запятую)", valVal, f.step == 1, innerW)...)
+	return renderBoxForm(w, h, "Новое правило профиля", rows, "  ←→ тип · ↑↓ поля · Enter — далее · Esc")
 }

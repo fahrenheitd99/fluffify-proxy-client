@@ -550,6 +550,12 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleDevKey(msg)
 	}
 
+	// Формы изолированных профилей перехватывают клавиши целиком:
+	// печать и вставка не должны срабатывать как глобальные хоткеи ("q", " ").
+	if m.tab == tabSubs && m.ppInForm() {
+		return m.handleProfilesKey(msg)
+	}
+
 	if m.searching {
 		switch key {
 		case "esc":
@@ -603,7 +609,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tabServers:
 		return m.handleServersKey(key)
 	case tabSubs:
-		return m.handleProfilesKey(key)
+		return m.handleProfilesKey(msg)
 	case tabSettings:
 		return m.handleSettingsKey(msg)
 	}

@@ -297,12 +297,13 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		if len(rows) == 0 {
 			return m, nil
 		}
-		total := len(rows) + 6 // заголовок, пустая, рамки, help, пустая
+		// renderBoxForm: [0] верх рамки, [1] заголовок, [2..] строки, [N+2] низ.
+		total := len(rows) + 3
 		top := (bodyH - total) / 2
 		if top < 1 {
 			top = 1
 		}
-		idx := relY - top - 3
+		idx := relY - top - 2
 		if idx < 0 || idx >= len(rows) {
 			return m, nil
 		}
