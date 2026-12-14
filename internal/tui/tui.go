@@ -1549,6 +1549,21 @@ func (m model) headerTitleRaw() string {
 // «Серверы»): «protocol/transport/security». Пустая строка — когда сервер
 // не выбран (другая вкладка, курсор на группе, невалидный профиль).
 func (m model) serverStackHint() string {
+	if m.tab == tabSubs && m.ppOpen != nil && !m.ppOutPicker.active && !m.ppInForm() {
+		// Секция «Сервера» профиля: стек сервера под курсором.
+		if m.ppSection != ppSecServers {
+			return ""
+		}
+		flat := m.ppFlat()
+		if m.ppCursor < 0 || m.ppCursor >= len(flat) {
+			return ""
+		}
+		ln := flat[m.ppCursor]
+		if ln.kind != ppPtServer {
+			return ""
+		}
+		return serverStackFromProfile(&m.ppOpen.Servers[ln.sub])
+	}
 	if m.tab != tabServers {
 		return ""
 	}
@@ -1566,6 +1581,27 @@ func (m model) serverStackHint() string {
 		return parser.TransportStack(protocol, transport, security)
 	}
 	node, err := parser.ParseURI(p.URI)
+	if err != nil || node == nil {
+		return ""
+	}
+	return node.TransportStack()
+}
+
+// serverStackFromProfile — транспортный стек сервера из профиля прокси
+// (URI или сырой JSON).
+func serverStackFromProfile(srv *config.Profile) string {
+	if srv == nil {
+		return ""
+	}
+	if srv.Type == config.ProfileTypeRaw {
+		var doc map[string]any
+		if json.Unmarshal(srv.RawJSON, &doc) != nil {
+			return ""
+		}
+		protocol, transport, security := rawStackParts(doc)
+		return parser.TransportStack(protocol, transport, security)
+	}
+	node, err := parser.ParseURI(srv.URI)
 	if err != nil || node == nil {
 		return ""
 	}

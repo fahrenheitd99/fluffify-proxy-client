@@ -310,8 +310,8 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		}
 		globalIdx := scroll + idx
 		if rows[globalIdx].isHeader {
-			// Двойной клик по заголовку группы — свернуть/развернуть.
-			if isDouble {
+			// Клик по заголовку группы — свернуть/развернуть подписку.
+			if btn == tea.MouseButtonLeft {
 				m.ppCollapsed[rows[globalIdx].gid] = !m.ppCollapsed[rows[globalIdx].gid]
 			}
 			return m, nil
@@ -394,18 +394,18 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	row := body[idx]
 
-	// Обзор: клик по боксу «Сервера»/«Правила» — вход в секцию.
+	// Обзор: клик по строке-входу выделяет её, двойной — открывает секцию.
+	// Клик по превью/рамке бокса ничего не делает — не мешает докрутке.
 	if m.ppSection == ppSecOverview {
 		if row.sec == ppSecServers || row.sec == ppSecRules {
-			if btn != tea.MouseButtonLeft {
+			if btn != tea.MouseButtonLeft || row.point < 0 {
 				return m, nil
 			}
-			if row.point >= 0 {
-				m.ppCursor = row.point
-			}
-			if isDouble || row.point < 0 {
+			m.ppCursor = row.point
+			if isDouble {
 				m.ppSection = row.sec
 				m.ppCursor = 0
+				m.ppScroll = 0
 			}
 			return m, nil
 		}
@@ -419,8 +419,8 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	m.ppCursor = row.point
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Двойной клик по заголовку группы — свернуть/развернуть.
-		if isDouble {
+		// Клик по заголовку группы — свернуть/развернуть подписку.
+		if btn == tea.MouseButtonLeft {
 			m.ppCollapsed[flat[row.point].gid] = !m.ppCollapsed[flat[row.point].gid]
 			m.ppSyncScroll()
 		}
