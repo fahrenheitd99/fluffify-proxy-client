@@ -1091,7 +1091,7 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 		return &BuildResult{Config: cfg, SocksAddr: socksAddr,
 			HTTPAddr: httpAddr, Mixed: opts.MixedInbound,
 			ProxyAuth: opts.ProxyAuth && opts.ProxyUser != "",
-			AssetDir: assetDir}, nil
+			AssetDir:  assetDir}, nil
 	}
 
 	node, err := parser.ParseURI(primary.URI)

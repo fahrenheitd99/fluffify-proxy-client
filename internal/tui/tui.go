@@ -173,6 +173,8 @@ type model struct {
 	ppSection   int                   // секция открытого профиля (0=обзор, 1=сервера, 2=правила)
 	ppCursor    int
 	ppOffset    int
+	ppScroll    int             // окно прокрутки тела открытого профиля
+	ppCollapsed map[string]bool // свёрнутые группы серверов профиля
 	ppForm      ppFormState
 	ppSubForm   ppSubFormState
 	ppNodeForm  ppNodeFormState
@@ -236,6 +238,7 @@ func Run(socketPath string) error {
 		width:            48,
 		height:           34,
 		collapsed:        make(map[string]bool),
+		ppCollapsed:      make(map[string]bool),
 		pings:            make(map[string]pingState),
 		autostartEnabled: autostart.Enabled(),
 		autostartMode:    autostart.Mode(),

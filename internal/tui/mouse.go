@@ -20,12 +20,12 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// Колёсико мыши (в формах не скроллим)
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
-		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() {
+		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() || m.ppInForm() {
 			return m, nil
 		}
 		return m.handleMouseWheel(-1)
 	case tea.MouseButtonWheelDown:
-		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() {
+		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() || m.ppInForm() {
 			return m, nil
 		}
 		return m.handleMouseWheel(1)
@@ -178,13 +178,22 @@ func (m model) handleMouseWheel(dir int) (tea.Model, tea.Cmd) {
 		m.clampTreeScroll()
 
 	case tabSubs:
-		// Профили прокси: колесо листает список или открытый профиль.
+		// Профили прокси: колесо листает список или контент открытого профиля.
 		if m.ppOpen != nil {
-			n := len(m.ppFlat())
-			if n == 0 {
+			if m.ppOutPicker.active {
+				rows := m.ppPickerRows()
+				maxVis := m.ppPickerMaxVisible(maxInt(10, m.listHeight()))
+				if len(rows) <= maxVis {
+					return m, nil
+				}
+				m.ppOutPicker.scroll = clampInt(m.ppOutPicker.scroll+dir*3, 0, len(rows)-maxVis)
 				return m, nil
 			}
-			m.ppCursor = clampInt(m.ppCursor+dir*3, 0, n-1)
+			_, body, _, avail := m.ppOpenLayout(m.width, maxInt(6, m.listHeight()))
+			if len(body) <= avail {
+				return m, nil
+			}
+			m.ppScroll = clampInt(m.ppScroll+dir*3, 0, len(body)-avail)
 			return m, nil
 		}
 		if len(m.pps) == 0 {
@@ -266,26 +275,34 @@ func (m model) handleMouseServers(relY int, btn tea.MouseButton, isDouble bool) 
 }
 
 func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {
-	// Модалка выбора аутбаунда: позиционная сетка поверх формы правила.
+	// Модалка выбора аутбаунда: позиционная сетка с прокруткой.
 	if m.ppOpen != nil && m.ppOutPicker.active {
 		rows := m.ppPickerRows()
 		if len(rows) == 0 {
 			return m, nil
 		}
+		maxVis := m.ppPickerMaxVisible(bodyH)
+		scroll := clampInt(m.ppOutPicker.scroll, 0, maxInt(0, len(rows)-maxVis))
+		visEnd := scroll + maxVis
+		if visEnd > len(rows) {
+			visEnd = len(rows)
+		}
+		visible := visEnd - scroll
 		// renderBoxForm: [0] верх рамки, [1] заголовок, [2..] строки, [N+2] низ.
-		total := len(rows) + 3
+		total := visible + 3
 		top := (bodyH - total) / 2
 		if top < 1 {
 			top = 1
 		}
 		idx := relY - top - 2
-		if idx < 0 || idx >= len(rows) {
+		if idx < 0 || idx >= visible {
 			return m, nil
 		}
-		if rows[idx].isHeader {
+		globalIdx := scroll + idx
+		if rows[globalIdx].isHeader {
 			return m, nil
 		}
-		m.ppOutPicker.cursor = idx
+		m.ppOutPicker.cursor = globalIdx
 		if isDouble && btn == tea.MouseButtonLeft {
 			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 		}
@@ -386,6 +403,15 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		return m, nil
 	}
 	m.ppCursor = row.point
+	m.ppSyncScroll()
+	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
+		// Двойной клик по заголовку группы — свернуть/развернуть.
+		if isDouble {
+			m.ppCollapsed[flat[row.point].gid] = !m.ppCollapsed[flat[row.point].gid]
+			m.ppSyncScroll()
+		}
+		return m, nil
+	}
 	if m.ppSection == ppSecServers && row.point >= 0 &&
 		m.ppFlat()[row.point].kind == ppPtServer && btn == tea.MouseButtonLeft && x <= 4 {
 		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
