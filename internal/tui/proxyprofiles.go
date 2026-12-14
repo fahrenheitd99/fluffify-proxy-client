@@ -796,10 +796,17 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppSyncScroll()
 			return m, nil
 		}
-		if line.kind == ppPtSec && key == " " && line.sub == ppSecRules {
+		switch {
+		case line.kind == ppPtSec && key == " " && line.sub == ppSecRules:
 			// Space на заголовке бокса «Правила» — свернуть/развернуть превью
 			// (бокс «Сервера» несворачиваем).
 			m.ppPrevColl[line.sub] = !m.ppPrevColl[line.sub]
+			return m, nil
+		case line.kind == ppPtGroupHdr && key == " ":
+			// Space на заголовке группы во вкладке «Сервера» — свернуть/
+			// развернуть её список (клик по заголовку занят обновлением).
+			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
+			m.ppSyncScroll()
 			return m, nil
 		}
 		if line.kind == ppPtRule {

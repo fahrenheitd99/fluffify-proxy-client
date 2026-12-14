@@ -449,11 +449,16 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
 		// Клик по заголовку — выделить его, как все строки; подписка при
-		// этом обновляется (сворачивание — Space и в модалке); «Ноды» —
-		// сворачивание. Сам заголовок НЕ скрывается/не раскрывается.
+		// этом обновляется (сворачивание — Space, правый клик, в модалке);
+		// «Ноды» — сворачивание. Сам заголовок НЕ скрывается/не раскрывается.
+		gid := flat[row.point].gid
+		if btn == tea.MouseButtonRight {
+			m.ppCollapsed[gid] = !m.ppCollapsed[gid]
+			m.ppSyncScroll()
+			return m, nil
+		}
 		if btn == tea.MouseButtonLeft {
 			m.ppCursor = row.point
-			gid := flat[row.point].gid
 			if gid == "local" {
 				m.ppCollapsed[gid] = !m.ppCollapsed[gid]
 				m.ppSyncScroll()
