@@ -648,6 +648,9 @@ func onReady(socketPath string) {
 		})
 		if err == nil {
 			store.Settings.ActiveProfileID = prof.ID
+			// Нода стала последней активной — сбрасываем профиль прокси,
+			// иначе автоподключение поднимет его вместо выбранной ноды.
+			store.Settings.ActiveProxyProfileID = ""
 			_ = store.Save()
 			actionErr = ""
 			applog.Event("connect via tray", "profile", prof.Name, "mode", store.Settings.Mode)
