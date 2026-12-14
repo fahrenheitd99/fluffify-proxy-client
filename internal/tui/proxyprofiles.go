@@ -382,15 +382,14 @@ func ppBadge(out string) string {
 
 // --- Сквозной список пунктов открытого профиля ---
 
-// ppOverviewEntryIdx — позиция строки-входа секции в обзорном списке
-// (для возврата курсора при выходе из секции).
+// ppOverviewEntryIdx — позиция строки-входа секции в обзорном списке:
+// Параметры (0..2), затем вход «Сервера» и вход «Правила».
 func (m model) ppOverviewEntryIdx(sec int) int {
-	for i, ln := range m.ppFlatParams() {
-		if ln.kind == ppPtSec && ln.sub == sec {
-			return i
-		}
+	n := len(m.ppFlatParams())
+	if sec == ppSecRules {
+		return n + 1
 	}
-	return 0
+	return n
 }
 
 func (m model) ppFlat() []ppLine {
