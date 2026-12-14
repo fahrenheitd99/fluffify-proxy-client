@@ -14,6 +14,13 @@ import (
 	"xray-tui/internal/parser"
 )
 
+// AliasOutbound — дополнительный outbound изолированного профиля:
+// сервер, на который ссылаются правила профиля тегом "sv:<id>".
+type AliasOutbound struct {
+	Tag  string
+	Node *parser.Node
+}
+
 type Options struct {
 	Listen         string
 	SocksPort      int
@@ -31,6 +38,10 @@ type Options struct {
 	TUNIPv6        bool
 	RoutingEnabled bool
 	RoutingProfile *config.RoutingProfile
+
+	// AliasOutbounds — серверы изолированного профиля (мульти-аутбаунд):
+	// добавляются после proxy/direct/block; правила ссылаются на них по тегу.
+	AliasOutbounds []AliasOutbound
 }
 
 type BuildResult struct {
@@ -170,6 +181,13 @@ func BuildFromNode(node *parser.Node, opts Options) ([]byte, error) {
 		outbound,
 		map[string]any{"tag": "direct", "protocol": "freedom"},
 		map[string]any{"tag": "block", "protocol": "blackhole"},
+	}
+	for _, alias := range opts.AliasOutbounds {
+		ob, err := BuildOutbound(alias.Node, alias.Tag)
+		if err != nil {
+			continue
+		}
+		outbounds = append(outbounds, ob)
 	}
 
 	cfg := map[string]any{
@@ -887,6 +905,12 @@ func buildRoutingRules(rules []config.RoutingRule, proxyTag, directTag, blockTag
 			tag = directTag
 		case "block":
 			tag = blockTag
+		default:
+			// Сервер изолированного профиля: правило ссылается на его
+			// собственный outbound-тег напрямую.
+			if strings.HasPrefix(r.Outbound, "sv:") {
+				tag = r.Outbound
+			}
 		}
 
 		entry := map[string]any{
@@ -1015,4 +1039,88 @@ func applyRoutingToRaw(doc map[string]any, rp *config.RoutingProfile) bool {
 	}
 	doc["routing"] = routing
 	return true
+}
+
+// BuildForProxyProfile собирает xray-конфиг для изолированного профиля
+// прокси: глобальные настройки (порты, режим, DNS, sniffing, логи) берутся
+// из store, а серверы и правила — только из самого профиля. Основной
+// аутбаунд — выбранный сервер профиля (SelectedServerID, иначе первый);
+// остальные URI-серверы добавляются тегами "sv:<id>", на которые ссылаются
+// правила профиля. Raw-серверы мульти-аутбаунда не поддерживают: raw годен
+// только как основной аутбаунд.
+func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildResult, error) {
+	opts := OptionsFromStore(store)
+	opts.RoutingEnabled = pp.RoutingEnabled
+	rp := &config.RoutingProfile{
+		ID:             pp.ID,
+		Name:           pp.Name,
+		DomainStrategy: pp.DomainStrategy,
+		Rules:          pp.Rules,
+	}
+	// Гео-базы — общий ресурс: провайдер наследуется от активного профиля
+	// глобального роутинга (правила профиля могут ссылаться на geosite).
+	if gp := store.ActiveRoutingProfile(); gp != nil {
+		rp.GeoProviderID = gp.GeoProviderID
+		rp.RawJSONMode = gp.RawJSONMode
+	}
+	opts.RoutingProfile = rp
+
+	var assetDir string
+	if opts.RoutingEnabled {
+		dir := config.GeoProviderDir(rp.GeoProviderID)
+		if geo.Check(dir).Ready() {
+			assetDir = dir
+		} else if routingNeedsGeoDocs(rp) {
+			return nil, errors.New("геобазы не скачаны (правила профиля требуют файлы геобаз)")
+		}
+	}
+
+	if len(pp.Servers) == 0 {
+		return nil, fmt.Errorf("в профиле %q нет серверов — добавь подписку или ключ", pp.Name)
+	}
+	primary := pp.FindServer(pp.SelectedServerID)
+	if primary == nil {
+		primary = &pp.Servers[0]
+	}
+
+	if primary.Type == config.ProfileTypeRaw {
+		cfg, socksAddr, httpAddr, err := PrepareRawJSON(primary.RawJSON, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &BuildResult{Config: cfg, SocksAddr: socksAddr,
+			HTTPAddr: httpAddr, Mixed: opts.MixedInbound,
+			ProxyAuth: opts.ProxyAuth && opts.ProxyUser != "",
+			AssetDir: assetDir}, nil
+	}
+
+	node, err := parser.ParseURI(primary.URI)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка парсинга %q: %w", primary.Name, err)
+	}
+	for i := range pp.Servers {
+		srv := &pp.Servers[i]
+		if srv.ID == primary.ID || srv.Type == config.ProfileTypeRaw || srv.URI == "" {
+			continue
+		}
+		an, err := parser.ParseURI(srv.URI)
+		if err != nil {
+			continue // битые дополнительные узлы не роняют весь профиль
+		}
+		opts.AliasOutbounds = append(opts.AliasOutbounds,
+			AliasOutbound{Tag: "sv:" + srv.ID, Node: an})
+	}
+
+	cfg, err := BuildFromNode(node, opts)
+	if err != nil {
+		return nil, err
+	}
+	socksAddr := net.JoinHostPort(opts.Listen, strconv.Itoa(opts.SocksPort))
+	httpAddr := ""
+	if !opts.MixedInbound && opts.HTTPPort > 0 {
+		httpAddr = net.JoinHostPort(opts.Listen, strconv.Itoa(opts.HTTPPort))
+	}
+	return &BuildResult{Config: cfg, SocksAddr: socksAddr, HTTPAddr: httpAddr,
+		Mixed: opts.MixedInbound, ProxyAuth: opts.ProxyAuth && opts.ProxyUser != "",
+		AssetDir: assetDir}, nil
 }

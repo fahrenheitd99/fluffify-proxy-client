@@ -164,14 +164,25 @@ type model struct {
 	collapsed map[string]bool
 	pings     map[string]pingState
 
-	// Вкладка Подписки
-	subCursor int
-	subForm   subFormState
-	burst     burstState
+	// Вкладка «Профили прокси» (заменила «Подписки»)
+	subForm subFormState // форма добавления глобальной подписки (из «Сервера»)
+	burst   burstState
+
+	pps         []config.ProxyProfile // кэш изолированных профилей
+	ppOpen      *config.ProxyProfile  // открытый профиль (экран Сервера/Правила)
+	ppTab       int                   // 0=Сервера, 1=Правила
+	ppCursor    int
+	ppOffset    int
+	ppForm      ppFormState
+	ppSubForm   ppSubFormState
+	ppNodeForm  ppNodeFormState
+	ppRuleForm  ppRuleFormState
+	ppOutPicker ppOutPicker
 
 	// Сокет демона и профиль, который ждёт перезапуска демона с правами админа
 	sock           string
 	pendingConnect *config.Profile
+	pendingPP      *config.ProxyProfile // изолированный профиль, ждущий перезапуска демона
 
 	// Вкладка Настройки + профили роутинга
 	settingsCursor    int
@@ -229,6 +240,7 @@ func Run(socketPath string) error {
 		autostartEnabled: autostart.Enabled(),
 		autostartMode:    autostart.Mode(),
 	}
+	m.pps, _ = config.LoadProxyProfiles()
 
 	rows := m.buildTreeRows()
 	for i, r := range rows {
@@ -301,6 +313,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case statusMsg:
+		// Изолированные профили могли изменить вне этого TUI — перечитываем.
+		(&m).refreshPPs()
 		if msg.err != nil {
 			m.daemonErr = msg.err.Error()
 			m.status = nil
@@ -384,10 +398,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = msg.notice
 			m.noticeErr = nil
 			m.clampTreeScroll()
-			if m.subCursor >= len(m.store.Subscriptions) && len(m.store.Subscriptions) > 0 {
-				m.subCursor = len(m.store.Subscriptions) - 1
-			}
 		}
+		return m, nil
+
+	case proxySubsDone:
+		m.busy = false
+		if msg.err != nil {
+			m.noticeErr = apperr.New("ui", "pp_sync_failed", msg.err)
+		} else {
+			m.notice = "Подписки профиля обновлены"
+			m.noticeErr = nil
+		}
+		if m.ppOpen != nil && m.ppOpen.ID == msg.pp.ID {
+			*m.ppOpen = msg.pp
+		} else {
+			pp := msg.pp
+			m.ppOpen = &pp
+		}
+		_ = config.SaveProxyProfile(m.ppOpen)
+		(&m).refreshPPs()
 		return m, nil
 
 	case geoDownloadDoneMsg:
@@ -441,8 +470,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.busy = false
 			m.connecting = false
 			m.pendingConnect = nil
+			m.pendingPP = nil
 			m.noticeErr = apperr.New("daemon", "elevate_denied", msg.err)
 			return m, nil
+		}
+		if m.pendingPP != nil {
+			pp := *m.pendingPP
+			m.pendingPP = nil
+			return m.beginConnectProxy(pp, "Демон с правами администратора, подключение…")
 		}
 		if m.pendingConnect != nil {
 			prof := *m.pendingConnect
@@ -459,8 +494,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.busy = false
 			m.connecting = false
 			m.pendingConnect = nil
+			m.pendingPP = nil
 			m.noticeErr = apperr.New("tun", "prepare_failed", msg.err)
 			return m, nil
+		}
+		if m.pendingPP != nil {
+			pp := *m.pendingPP
+			m.pendingPP = nil
+			return m.beginConnectProxy(pp, "Демон с правами TUN, подключение…")
 		}
 		if m.pendingConnect != nil {
 			prof := *m.pendingConnect
@@ -562,7 +603,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case tabServers:
 		return m.handleServersKey(key)
 	case tabSubs:
-		return m.handleSubsKey(key)
+		return m.handleProfilesKey(key)
 	case tabSettings:
 		return m.handleSettingsKey(msg)
 	}
@@ -765,45 +806,6 @@ func (m model) runBatchPing(targets []config.Profile) (tea.Model, tea.Cmd) {
 	m.notice = fmt.Sprintf("Пингую %d серверов (%s)...", len(targets), pingModeLabel(m.store.Settings.PingMode))
 	m.noticeErr = nil
 	return m, tea.Batch(cmds...)
-}
-
-func (m model) handleSubsKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "up", "k":
-		if m.subCursor > 0 {
-			m.subCursor--
-		} else if len(m.store.Subscriptions) > 0 {
-			m.subCursor = len(m.store.Subscriptions) - 1
-		}
-	case "down", "j":
-		if m.subCursor < len(m.store.Subscriptions)-1 {
-			m.subCursor++
-		} else if len(m.store.Subscriptions) > 0 {
-			m.subCursor = 0
-		}
-	case "a":
-		m.subForm = subFormState{active: true, sendHWID: true}
-		return m, nil
-	case "enter", "u":
-		if !m.busy && len(m.store.Subscriptions) > 0 && m.subCursor < len(m.store.Subscriptions) {
-			m.busy = true
-			m.notice = "Обновляю: " + m.store.Subscriptions[m.subCursor].Name
-			m.noticeErr = nil
-			return m, m.syncSubsCmd(m.subCursor)
-		}
-	case "d":
-		if !m.busy && len(m.store.Subscriptions) > 0 && m.subCursor < len(m.store.Subscriptions) {
-			return m.deleteSubscriptionByIndex(m.subCursor)
-		}
-	case "U":
-		if !m.busy && len(m.store.Subscriptions) > 0 {
-			m.busy = true
-			m.notice = "Обновляю все подписки..."
-			m.noticeErr = nil
-			return m, m.syncSubsCmd(-1)
-		}
-	}
-	return m, nil
 }
 
 func (m model) handleSubFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1492,7 +1494,7 @@ func (m model) View() string {
 		case tabServers:
 			b.WriteString(m.renderServers(w, bodyHeight))
 		case tabSubs:
-			b.WriteString(m.renderSubs(w, bodyHeight))
+			b.WriteString(m.renderProfiles(w, bodyHeight))
 		case tabSettings:
 			if m.routingView != routingNone {
 				b.WriteString(m.renderRoutingScreen(w, bodyHeight))
@@ -1828,13 +1830,13 @@ func (m model) renderTabs(w int) string {
 	if w < 58 {
 		labels = [3]string{
 			fmt.Sprintf("1:Серв(%d)", len(m.store.Profiles)),
-			fmt.Sprintf("2:Подп(%d)", len(m.store.Subscriptions)),
+			fmt.Sprintf("2:Проф(%d)", len(m.pps)),
 			"3:Настр",
 		}
 	} else {
 		labels = [3]string{
 			fmt.Sprintf("[1] Сервера (%d)", len(m.store.Profiles)),
-			fmt.Sprintf("[2] Подписки (%d)", len(m.store.Subscriptions)),
+			fmt.Sprintf("[2] Профили прокси (%d)", len(m.pps)),
 			"[3] Настройки",
 		}
 	}
@@ -1976,91 +1978,6 @@ func (m model) renderServers(w, h int) string {
 	}
 
 	return padLines(lines, h)
-}
-
-func (m model) renderSubs(w, h int) string {
-	if len(m.store.Subscriptions) == 0 {
-		return padLines([]string{"", styleMuted.Render("  Подписок пока нет. Нажми 'a' чтобы добавить.")}, h)
-	}
-
-	var allLines []string
-	cursorStartLine := 0
-
-	for i, sub := range m.store.Subscriptions {
-		if i == m.subCursor {
-			cursorStartLine = len(allLines)
-		}
-
-		count := 0
-		for _, p := range m.store.Profiles {
-			if p.SubID == sub.ID {
-				count++
-			}
-		}
-
-		prefix := "  "
-		nameRendered := styleTitle.Render(sub.Name)
-		if i == m.subCursor {
-			prefix = styleAccent.Render("▸ ")
-			nameRendered = styleCursorRow.Render(sub.Name)
-		}
-
-		ua := sub.UserAgent
-		if ua == "" {
-			ua = m.store.Settings.DefaultUA + " (global)"
-		}
-
-		hwidStr := "выкл"
-		if sub.SendHWID {
-			if sub.CustomHWID != "" {
-				hwidStr = sub.CustomHWID + " (custom)"
-			} else {
-				hwidStr = m.store.Settings.HWID + " (global)"
-			}
-		}
-
-		updatedStr := "никогда"
-		if !sub.UpdatedAt.IsZero() {
-			updatedStr = sub.UpdatedAt.Format("02.01.2006 15:04")
-		}
-
-		titleLine := clipLine(fmt.Sprintf("%s%s %s", prefix, nameRendered, styleMuted.Render(fmt.Sprintf("(%d серв.)", count))), w)
-		if i == m.subCursor {
-			titleLine = highlightRow(titleLine, w)
-		}
-
-		allLines = append(allLines,
-			titleLine,
-			clipLine(styleMuted.Render("   URL:  ")+sub.URL, w),
-			clipLine(styleMuted.Render("   UA:   ")+ua, w),
-			clipLine(styleMuted.Render("   HWID: ")+hwidStr, w),
-		)
-
-		if sub.Info != nil {
-			allLines = append(allLines, clipLine(styleMuted.Render("   Траф: ")+formatSubInfo(sub.Info), w))
-		}
-		allLines = append(allLines,
-			clipLine(styleMuted.Render("   Обн:  "+updatedStr), w),
-			"",
-		)
-	}
-
-	start := 0
-	if cursorStartLine+6 > h {
-		start = cursorStartLine - 2
-	}
-	if start < 0 {
-		start = 0
-	}
-	if start > len(allLines) {
-		start = len(allLines)
-	}
-	end := start + h
-	if end > len(allLines) {
-		end = len(allLines)
-	}
-
-	return padLines(allLines[start:end], h)
 }
 
 func renderBox(title string, rows []string, totalW int) string {

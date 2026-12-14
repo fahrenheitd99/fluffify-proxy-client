@@ -110,7 +110,6 @@ func TestFrameFitsTerminalWidth(t *testing.T) {
 				m.width, m.height = sz[0], sz[1]
 				for c := 0; c < 44; c++ {
 					m.cursor = c
-					m.subCursor = c % 3
 					m.clampTreeScroll()
 					ls := strings.Split(m.View(), "\n")
 					if len(ls) != m.height {

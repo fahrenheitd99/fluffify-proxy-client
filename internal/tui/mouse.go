@@ -141,7 +141,7 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case tabServers:
 		return m.handleMouseServers(relY, msg.Button, isDouble)
 	case tabSubs:
-		return m.handleMouseSubs(relY, bodyH, msg.Button, isDouble)
+		return m.handleMouseProfiles(relY, bodyH, msg.X, msg.Button, isDouble)
 	case tabSettings:
 		if m.routingView != routingNone {
 			return m.handleMouseRouting(msg.X, relY, bodyH, msg.Button, isDouble)
@@ -178,17 +178,19 @@ func (m model) handleMouseWheel(dir int) (tea.Model, tea.Cmd) {
 		m.clampTreeScroll()
 
 	case tabSubs:
-		n := len(m.store.Subscriptions)
-		if n == 0 {
+		// Профили прокси: колесо листает список или открытый профиль.
+		if m.ppOpen != nil {
+			n := len(m.ppRows())
+			if n == 0 {
+				return m, nil
+			}
+			m.ppCursor = clampInt(m.ppCursor+dir*3, 0, n-1)
 			return m, nil
 		}
-		m.subCursor += dir
-		if m.subCursor < 0 {
-			m.subCursor = 0
+		if len(m.pps) == 0 {
+			return m, nil
 		}
-		if m.subCursor >= n {
-			m.subCursor = n - 1
-		}
+		m.ppCursor = clampInt(m.ppCursor+dir*3, 0, len(m.pps)-1)
 
 	case tabSettings:
 		switch m.routingView {
@@ -263,47 +265,96 @@ func (m model) handleMouseServers(relY int, btn tea.MouseButton, isDouble bool) 
 	return m, nil
 }
 
-func (m model) handleMouseSubs(relY, bodyH int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {
-	if len(m.store.Subscriptions) == 0 {
+func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {
+	// Формы профиля: клики по телу игнорируем.
+	if m.ppForm.active {
+		return m, nil
+	}
+	if m.ppOpen != nil && (m.ppOutPicker.active || m.ppRuleForm.active ||
+		m.ppSubForm.active || m.ppNodeForm.active) {
 		return m, nil
 	}
 
-	type span struct{ start, end int }
-	spans := make([]span, len(m.store.Subscriptions))
-	total := 0
-	cursorStart := 0
-
-	for i, sub := range m.store.Subscriptions {
-		if i == m.subCursor {
-			cursorStart = total
+	if m.ppOpen == nil {
+		// Список профилей: строки идут парами (строка + пустая).
+		if len(m.pps) == 0 {
+			return m, nil
 		}
-		h := 6
-		if sub.Info != nil {
-			h = 7
+		rowIdx := relY / 2
+		if rowIdx < 0 || rowIdx >= len(m.pps) {
+			return m, nil
 		}
-		spans[i] = span{start: total, end: total + h}
-		total += h
+		m.ppCursor = rowIdx
+		if isDouble && btn == tea.MouseButtonLeft {
+			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		return m, nil
 	}
 
-	scrollStart := 0
-	if cursorStart+6 > bodyH {
-		scrollStart = cursorStart - 2
-	}
-	if scrollStart < 0 {
-		scrollStart = 0
+	// Модалка выбора аутбаунда: позиционная сетка (как в renderOutPicker).
+	if m.ppOutPicker.active {
+		rows := m.ppPickerRows()
+		if len(rows) == 0 {
+			return m, nil
+		}
+		total := len(rows) + 6 // заголовок, пустая, рамки, help, пустая
+		top := (bodyH - total) / 2
+		if top < 1 {
+			top = 1
+		}
+		idx := relY - top - 3
+		if idx < 0 || idx >= len(rows) {
+			return m, nil
+		}
+		if rows[idx].isHeader {
+			return m, nil
+		}
+		m.ppOutPicker.cursor = idx
+		if isDouble && btn == tea.MouseButtonLeft {
+			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		return m, nil
 	}
 
-	lineIdx := scrollStart + relY
-	for i, sp := range spans {
-		if lineIdx >= sp.start && lineIdx < sp.end {
-			m.subCursor = i
-			if isDouble && btn == tea.MouseButtonLeft {
-				return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-			}
-			break
+	// Экран профиля: строка 0 — имя, 1 — под-вкладки «[1] Сервера | [2] Правила»,
+	// 2 — пустая, далее строки списка.
+	if relY == 1 && btn == tea.MouseButtonLeft {
+		target := 0
+		if x >= 13 {
+			target = 1
 		}
+		if m.ppTab != target {
+			m.ppTab = target
+			m.ppCursor = 0
+		}
+		return m, nil
+	}
+
+	rows := m.ppRows()
+	if len(rows) == 0 {
+		return m, nil
+	}
+	start := m.ppScrollStart(len(rows), bodyH-4)
+	rowIdx := start + relY - 3
+	if rowIdx < 0 || rowIdx >= len(rows) {
+		return m, nil
+	}
+	m.ppCursor = rowIdx
+	if isDouble && btn == tea.MouseButtonLeft {
+		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	}
 	return m, nil
+}
+
+func (m model) ppScrollStart(n, bodyH int) int {
+	start := 0
+	if m.ppCursor >= bodyH-1 {
+		start = m.ppCursor - bodyH + 3
+	}
+	if start < 0 {
+		start = 0
+	}
+	return start
 }
 
 func (m model) handleMouseSettings(_, relY, bodyH int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {

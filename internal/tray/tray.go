@@ -275,6 +275,54 @@ func onReady(socketPath string) {
 		}
 	}
 
+	// Подменю изолированных профилей прокси — после «Серверы», перед
+	// «Профили правил». Ведёт себя как выбор сервера: клик по выключенному
+	// профилю включает его, клик по включённому — выключает.
+	mPP := systray.AddMenuItem("Профили прокси", "Включить/выключить изолированный профиль")
+	selectPPCh := make(chan string, 4)
+	type ppItem struct {
+		item      *systray.MenuItem
+		ppID      string // "" — заголовок группы, клики не обрабатываются
+		baseTitle string
+		mark      string
+	}
+	var (
+		ppItems []ppItem
+		ppSig   string
+	)
+	mNoPP := mPP.AddSubMenuItem("Нет профилей — создай в Fluffify", "")
+	mNoPP.Disable()
+
+	ppListSig := func(pps []config.ProxyProfile) string {
+		var b strings.Builder
+		for _, pp := range pps {
+			fmt.Fprintf(&b, "pp:%s:%s;", pp.ID, uiutil.Display(pp.Name))
+		}
+		return b.String()
+	}
+
+	rebuildPPs := func(pps []config.ProxyProfile) {
+		for _, it := range ppItems {
+			it.item.Remove()
+		}
+		ppItems = nil
+		for _, pp := range pps {
+			title := uiutil.Display(pp.Name)
+			item := mPP.AddSubMenuItem(title, "")
+			ppItems = append(ppItems, ppItem{item: item, ppID: pp.ID, baseTitle: title})
+			go func(id string, ch <-chan struct{}) {
+				for range ch {
+					selectPPCh <- id
+				}
+			}(pp.ID, item.ClickedCh)
+		}
+		if len(ppItems) == 0 {
+			mNoPP.Show()
+		} else {
+			mNoPP.Hide()
+		}
+	}
+
 	// Подменю выбора профиля правил роутинга
 	mRouting := systray.AddMenuItem("Профили правил", "Выбрать профиль правил роутинга")
 	selectRoutingCh := make(chan string, 4) // "" = выключить роутинг
@@ -372,6 +420,9 @@ func onReady(socketPath string) {
 	// actionErr — последняя ошибка действия (подключение, TUN): показываем её,
 	// пока операция не завершится успешно.
 	actionErr := ""
+	// pendingPP — изолированный профиль, выбранный до починки демона.
+	var pendingPP *config.ProxyProfile
+
 	// pendingConnect — сервер, выбранный до починки демона: подключаем его
 	// сразу после самоподнятия демона с правами.
 	var pendingConnect *config.Profile
@@ -470,6 +521,29 @@ func onReady(socketPath string) {
 				if mark != si.mark {
 					si.item.SetTitle(mark + si.baseTitle)
 					si.mark = mark
+				}
+			}
+			// Изолированные профили: пересборка только при изменении списка,
+			// иначе — только метка включённого профиля (●).
+			if pps, ppErr := config.LoadProxyProfiles(); ppErr == nil {
+				if sig := ppListSig(pps); sig != ppSig {
+					ppSig = sig
+					rebuildPPs(pps)
+				}
+				ppRunningID := ""
+				if running && strings.HasPrefix(st.ProfileID, "pp:") {
+					ppRunningID = strings.TrimPrefix(st.ProfileID, "pp:")
+				}
+				for i := range ppItems {
+					it := &ppItems[i]
+					mark := ""
+					if it.ppID == ppRunningID {
+						mark = "● "
+					}
+					if mark != it.mark {
+						it.item.SetTitle(mark + it.baseTitle)
+						it.mark = mark
+					}
 				}
 			}
 		}
@@ -583,6 +657,52 @@ func onReady(socketPath string) {
 		}
 	}
 
+	connectProxyProfile := func(pp *config.ProxyProfile) {
+		store, err := config.Load()
+		if err != nil {
+			actionErr = "не удалось прочитать настройки: " + err.Error()
+			return
+		}
+		// Демон должен работать: в Windows без прав он не поднимается сам —
+		// запрашиваем UAC, как при подключении сервера.
+		if _, err := client.Status(); err != nil {
+			if runtime.GOOS == "windows" {
+				pendingPP = pp
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+					elevateCh <- daemon.StartElevated(ctx, socketPath)
+					cancel()
+				}()
+				return
+			}
+			ensureDaemon(socketPath)
+		}
+		res, err := generator.BuildForProxyProfile(store, pp)
+		if err != nil {
+			actionErr = err.Error()
+			return
+		}
+		_, err = client.Start(ipc.StartRequest{
+			Profile:   pp.Name,
+			ProfileID: "pp:" + pp.ID,
+			Mode:      store.Settings.Mode,
+			TUNName:   store.Settings.TUNInterface,
+			SocksAddr: res.SocksAddr,
+			HTTPAddr:  res.HTTPAddr,
+			Mixed:     res.Mixed,
+			ProxyAuth: res.ProxyAuth,
+			AssetDir:  res.AssetDir,
+			Config:    json.RawMessage(res.Config),
+		})
+		if err == nil {
+			actionErr = ""
+			applog.Event("connect proxy profile via tray", "profile", pp.Name, "mode", store.Settings.Mode)
+		} else {
+			actionErr = err.Error()
+			applog.Fail("tray proxy profile connect failed", err, "profile", pp.Name)
+		}
+	}
+
 	setMode := func(mode string) {
 		store, err := config.Load()
 		if err != nil || store.Settings.Mode == mode {
@@ -665,6 +785,13 @@ func onReady(socketPath string) {
 				} else {
 					actionErr = ""
 				}
+				if pendingPP != nil {
+					pp := pendingPP
+					pendingPP = nil
+					connectProxyProfile(pp)
+					syncUI()
+					continue
+				}
 				if pendingConnect != nil {
 					prof := pendingConnect
 					pendingConnect = nil
@@ -698,6 +825,39 @@ func onReady(socketPath string) {
 						if store.Profiles[i].ID == profID {
 							prof := store.Profiles[i]
 							connectProfile(&prof)
+							break
+						}
+					}
+				}
+				syncUI()
+
+			case ppID := <-selectPPCh:
+			drainPP:
+				for {
+					select {
+					case next := <-selectPPCh:
+						ppID = next
+					default:
+						break drainPP
+					}
+				}
+				// Список читаем заново: профили могли изменить в TUI, пока
+				// трей работал. Активный профиль кликом выключается.
+				if pps, loadErr := config.LoadProxyProfiles(); loadErr == nil {
+					for i := range pps {
+						if pps[i].ID == ppID {
+							pp := pps[i]
+							if st, stErr := client.Status(); stErr == nil && st != nil &&
+								st.Running && st.ProfileID == "pp:"+pp.ID {
+								if _, stopErr := client.Stop(); stopErr == nil {
+									actionErr = ""
+									applog.Event("disconnect proxy profile via tray", "profile", pp.Name)
+								} else {
+									actionErr = stopErr.Error()
+								}
+							} else {
+								connectProxyProfile(&pp)
+							}
 							break
 						}
 					}

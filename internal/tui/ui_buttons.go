@@ -62,7 +62,10 @@ func (m model) footerBtnEnabled(id footerBtnID) bool {
 		return m.tab == tabServers && len(m.store.Profiles) > 0
 
 	case btnRefresh:
-		if m.tab == tabServers || m.tab == tabSubs {
+		if m.tab == tabSubs {
+			return m.ppOpen != nil && len(m.ppOpen.Subscriptions) > 0
+		}
+		if m.tab == tabServers {
 			return len(m.store.Subscriptions) > 0
 		}
 		if m.tab == tabSettings && m.routingView == routingProviders {
@@ -83,7 +86,11 @@ func (m model) footerBtnEnabled(id footerBtnID) bool {
 			}
 			return false
 		case tabSubs:
-			return len(m.store.Subscriptions) > 0
+			if m.ppOpen != nil {
+				return len(m.ppRows()) > 0 && (m.ppTab == 1 ||
+					m.ppRows()[m.ppCursor].serverIdx >= 0)
+			}
+			return len(m.pps) > 0
 		case tabSettings:
 			switch m.routingView {
 			case routingProfiles:
@@ -602,9 +609,6 @@ func (m model) deleteSubscriptionByIndex(idx int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	if m.subCursor >= len(m.store.Subscriptions) {
-		m.subCursor = maxInt(0, len(m.store.Subscriptions)-1)
-	}
 	newRows := m.buildTreeRows()
 	if m.cursor >= len(newRows) {
 		m.cursor = maxInt(0, len(newRows)-1)
