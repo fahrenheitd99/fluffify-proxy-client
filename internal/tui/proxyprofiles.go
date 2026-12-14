@@ -382,6 +382,16 @@ func ppBadge(out string) string {
 
 // --- Сквозной список пунктов открытого профиля ---
 
+// ppFirstItemIdx — первый пункт секции, не заголовок группы.
+func (m model) ppFirstItemIdx() int {
+	for i, ln := range m.ppFlat() {
+		if ln.kind != ppPtGroupHdr {
+			return i
+		}
+	}
+	return 0
+}
+
 // ppOverviewEntryIdx — позиция строки-входа секции в обзорном списке:
 // Параметры (0..2), затем вход «Сервера» и вход «Правила».
 func (m model) ppOverviewEntryIdx(sec int) int {
@@ -626,7 +636,7 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppScroll = 0
 		case "a":
 			if m.ppSection == ppSecRules {
-				m.ppRuleForm = ppRuleFormState{active: true, out: "direct"}
+				m.ppRuleForm = ppRuleFormState{active: true, editIdx: -1, out: "direct"}
 			} else if m.ppSection == ppSecServers {
 				m.ppSubForm = ppSubFormState{active: true}
 			}
@@ -687,7 +697,7 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppForm = m.ppEditForm(2)
 		case ppPtSec:
 			m.ppSection = line.sub
-			m.ppCursor = 0
+			m.ppCursor = m.ppFirstItemIdx()
 			m.ppScroll = 0
 		case ppPtGroupHdr:
 			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
@@ -753,7 +763,7 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if line.kind == ppPtRule || m.ppSection == ppSecRules {
-			m.ppRuleForm = ppRuleFormState{active: true, out: "direct"}
+			m.ppRuleForm = ppRuleFormState{active: true, editIdx: -1, out: "direct"}
 		} else {
 			m.ppSubForm = ppSubFormState{active: true}
 		}

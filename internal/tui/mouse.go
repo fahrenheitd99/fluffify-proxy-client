@@ -404,7 +404,7 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 			m.ppCursor = row.point
 			if isDouble {
 				m.ppSection = row.sec
-				m.ppCursor = 0
+				m.ppCursor = m.ppFirstItemIdx()
 				m.ppScroll = 0
 			}
 			return m, nil
