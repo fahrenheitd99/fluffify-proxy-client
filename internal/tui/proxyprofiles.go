@@ -1339,7 +1339,7 @@ func (m model) connectProxyCmd(pp config.ProxyProfile) tea.Cmd {
 	tunName := storeCopy.Settings.TUNInterface
 
 	return func() tea.Msg {
-		res, err := generator.BuildForProxyProfile(&storeCopy, &pp)
+		res, err := generator.BuildProfileConfig(&storeCopy, &pp)
 		if err != nil {
 			return actionDoneMsg{err: err}
 		}

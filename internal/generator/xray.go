@@ -1048,10 +1048,23 @@ func applyRoutingToRaw(doc map[string]any, rp *config.RoutingProfile) bool {
 // аутбаунд — выбранный сервер профиля (SelectedServerID, иначе первый);
 // остальные URI-серверы добавляются тегами "sv:<id>", на которые ссылаются
 // правила профиля. Raw-серверы мульти-аутбаунда не поддерживают: raw годен
-// только как основной аутбаунд.
-func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildResult, error) {
+// только как основной аутбаунд.// BuildProfileConfig — отдельный генератор для изолированных прокси-профилей:
+// полный самостоятельный xray-конфиг на каждый профиль, заточенный под работу
+// с несколькими серверами и разными аутбаундами. Ничего не наследует от
+// правил глобального роутинга — только параметры запуска (порты, режим, TUN).
+//
+// Схема аутбаундов:
+//   - каждый сервер профиля — отдельный аутбаунд с тегом "rule-N"
+//     (N — позиция сервера в списке профиля, начиная с 1);
+//   - выбранный сервер (SelectedServerID) ставится ПЕРВЫМ в списке —
+//     он же дефолт для трафика, не попавшего под правила;
+//   - "direct" (freedom) и "block" (blackhole) — отдельные аутбаунды;
+//   - правило со ссылкой "sv:<id>" получает в outboundTag тег своего
+//     сервера ("rule-N"); осиротевшие/raw-ссылки — тег выбранного сервера.
+func BuildProfileConfig(store *config.Store, pp *config.ProxyProfile) (*BuildResult, error) {
 	opts := OptionsFromStore(store)
 	opts.RoutingEnabled = true // правила профиля всегда включены
+	opts.AliasOutbounds = nil
 	rp := &config.RoutingProfile{
 		ID:             pp.ID,
 		Name:           pp.Name,
@@ -1062,9 +1075,29 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 	// глобального роутинга (правила профиля могут ссылаться на geosite).
 	if gp := store.ActiveRoutingProfile(); gp != nil {
 		rp.GeoProviderID = gp.GeoProviderID
-		rp.RawJSONMode = gp.RawJSONMode
 	}
 	opts.RoutingProfile = rp
+
+	if len(pp.Servers) == 0 {
+		return nil, fmt.Errorf("в профиле %q нет серверов — добавь подписку или ключ", pp.Name)
+	}
+	primary := pp.FindServer(pp.SelectedServerID)
+	if primary == nil {
+		primary = &pp.Servers[0]
+	}
+
+	// Годный в аутбаунд сервер получает тег "rule-N" по своей позиции.
+	tagOf := make(map[string]string, len(pp.Servers))
+	for i := range pp.Servers {
+		srv := &pp.Servers[i]
+		if srv.Type != config.ProfileTypeURI || srv.URI == "" {
+			continue
+		}
+		if _, err := parser.ParseURI(srv.URI); err == nil {
+			tagOf[srv.ID] = "rule-" + strconv.Itoa(i+1)
+		}
+	}
+	defTag := tagOf[primary.ID]
 
 	var assetDir string
 	if opts.RoutingEnabled {
@@ -1076,54 +1109,16 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 		}
 	}
 
-	if len(pp.Servers) == 0 {
-		return nil, fmt.Errorf("в профиле %q нет серверов — добавь подписку или ключ", pp.Name)
-	}
-	primary := pp.FindServer(pp.SelectedServerID)
-	if primary == nil {
-		primary = &pp.Servers[0]
-	}
-
-	// Теги аутбаундов профиля: основной сервер — "proxy" (он же default),
-	// остальные URI-серверы — "rule-N" (N — позиция в списке серверов).
-	// Ссылки правил "sv:<id>" превращаются в тег своего сервера; осиротевшие
-	// (после обновления подписки), raw- и битые узлы падают на "proxy" —
-	// иначе outboundTag ссылался на несуществующий аутбаунд и соединения
-	// обрывались (TLS: PR_END_OF_FILE_ERROR).
-	tagOf := make(map[string]string, len(pp.Servers))
-	for i := range pp.Servers {
-		tagOf[pp.Servers[i].ID] = "proxy"
-	}
-	for i := range pp.Servers {
-		srv := &pp.Servers[i]
-		if srv.ID == primary.ID || srv.Type == config.ProfileTypeRaw || srv.URI == "" {
-			continue
-		}
-		if _, err := parser.ParseURI(srv.URI); err == nil {
-			tagOf[srv.ID] = "rule-" + strconv.Itoa(i+1)
-		}
-	}
-	// Копия правил: rp.Rules не должен делить массив с pp.Rules, иначе
-	// замена тегов портит сохранённый профиль.
-	rules := append([]config.RoutingRule(nil), pp.Rules...)
-	for i := range rules {
-		out := rules[i].Outbound
-		if out == "" || out == "direct" || out == "block" {
-			continue
-		}
-		if strings.HasPrefix(out, "sv:") {
-			if t := tagOf[strings.TrimPrefix(out, "sv:")]; t != "" {
-				rules[i].Outbound = t
-			} else {
-				rules[i].Outbound = "proxy"
-			}
-		} else if !strings.HasPrefix(out, "rule-") {
-			rules[i].Outbound = "proxy"
-		}
-	}
-	rp.Rules = rules
-
+	// Raw-JSON как основной: мульти-аутбаунд профиля в raw-конфиг не
+	// переносится, серверные ссылки правил уходят на дефолт raw-конфига.
 	if primary.Type == config.ProfileTypeRaw {
+		rules := append([]config.RoutingRule(nil), pp.Rules...)
+		for i := range rules {
+			if strings.HasPrefix(rules[i].Outbound, "sv:") {
+				rules[i].Outbound = ""
+			}
+		}
+		rp.Rules = rules
 		cfg, socksAddr, httpAddr, err := PrepareRawJSON(primary.RawJSON, opts)
 		if err != nil {
 			return nil, err
@@ -1134,24 +1129,92 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 			AssetDir:  assetDir}, nil
 	}
 
+	if defTag == "" {
+		return nil, fmt.Errorf("основной сервер %q не разобран: %q", primary.Name, primary.URI)
+	}
 	node, err := parser.ParseURI(primary.URI)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка парсинга %q: %w", primary.Name, err)
 	}
+
+	// Копия правил: rp.Rules не должен делить массив с pp.Rules.
+	rules := append([]config.RoutingRule(nil), pp.Rules...)
+	for i := range rules {
+		out := rules[i].Outbound
+		if out == "" || out == "direct" || out == "block" {
+			continue
+		}
+		if strings.HasPrefix(out, "sv:") {
+			if t := tagOf[strings.TrimPrefix(out, "sv:")]; t != "" {
+				rules[i].Outbound = t
+			} else {
+				rules[i].Outbound = defTag
+			}
+		} else if !strings.HasPrefix(out, "rule-") {
+			rules[i].Outbound = defTag
+		}
+	}
+	rp.Rules = rules
+
+	// Выбранный сервер — первым (дефолт), остальные — по порядку списка.
+	outbounds := make([]any, 0, len(pp.Servers)+2)
+	ob, err := BuildOutbound(node, defTag)
+	if err != nil {
+		return nil, fmt.Errorf("основной сервер %q: %w", primary.Name, err)
+	}
+	outbounds = append(outbounds, ob)
 	for i := range pp.Servers {
 		srv := &pp.Servers[i]
-		if srv.ID == primary.ID || srv.Type == config.ProfileTypeRaw || srv.URI == "" {
+		if srv.ID == primary.ID || tagOf[srv.ID] == "" {
 			continue
 		}
 		an, err := parser.ParseURI(srv.URI)
 		if err != nil {
 			continue // битые дополнительные узлы не роняют весь профиль
 		}
-		opts.AliasOutbounds = append(opts.AliasOutbounds,
-			AliasOutbound{Tag: tagOf[srv.ID], Node: an})
+		ab, err := BuildOutbound(an, tagOf[srv.ID])
+		if err != nil {
+			continue
+		}
+		outbounds = append(outbounds, ab)
+	}
+	outbounds = append(outbounds,
+		map[string]any{"tag": "direct", "protocol": "freedom"},
+		map[string]any{"tag": "block", "protocol": "blackhole"})
+
+	inbounds := buildLocalProxyInbounds(opts)
+	if opts.TUN {
+		inbounds = append(inbounds, buildTUNInbound(opts))
 	}
 
-	cfg, err := BuildFromNode(node, opts)
+	cfg := map[string]any{
+		"log":       map[string]any{"loglevel": opts.LogLevel},
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+	}
+
+	var rulesJSON []any
+	if opts.TUN && opts.TUNAutoDNS {
+		ensureTUNDNS(cfg, "tun-in")
+		if r, ok := cfg["routing"].(map[string]any); ok {
+			rulesJSON, _ = r["rules"].([]any)
+		}
+	}
+	if userRules := buildRoutingRules(rp.Rules, defTag, "direct", "block"); len(userRules) > 0 {
+		rulesJSON = append(rulesJSON, userRules...)
+	}
+	if len(rulesJSON) > 0 {
+		strategy := "IPIfNonMatch"
+		if rp.DomainStrategy != "" {
+			strategy = rp.DomainStrategy
+		}
+		cfg["routing"] = map[string]any{
+			"domainStrategy": strategy,
+			"rules":          rulesJSON,
+		}
+	}
+
+	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -1160,7 +1223,7 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 	if !opts.MixedInbound && opts.HTTPPort > 0 {
 		httpAddr = net.JoinHostPort(opts.Listen, strconv.Itoa(opts.HTTPPort))
 	}
-	return &BuildResult{Config: cfg, SocksAddr: socksAddr, HTTPAddr: httpAddr,
+	return &BuildResult{Config: out, SocksAddr: socksAddr, HTTPAddr: httpAddr,
 		Mixed: opts.MixedInbound, ProxyAuth: opts.ProxyAuth && opts.ProxyUser != "",
 		AssetDir: assetDir}, nil
 }

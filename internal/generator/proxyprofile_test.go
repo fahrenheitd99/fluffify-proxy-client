@@ -40,7 +40,7 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 				URI: "vless://uuid-second@example.org:443?type=ws&security=tls#second"},
 		},
 	}
-	res, err := BuildForProxyProfile(proxyTestStore(), pp)
+	res, err := BuildProfileConfig(proxyTestStore(), pp)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -59,8 +59,8 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 			}
 		}
 	}
-	// Сервер s2 — второй в списке: его тег rule-2 (основной s1 — proxy).
-	if !tags["proxy"] || !tags["direct"] || !tags["block"] || !tags["rule-2"] {
+	// Каждый сервер — свой аутбаунд rule-N; основной s1 — rule-1 и дефолт.
+	if !tags["rule-1"] || !tags["rule-2"] || !tags["direct"] || !tags["block"] {
 		t.Fatalf("нет ожидаемых аутбаундов: %v", tags)
 	}
 
@@ -77,13 +77,17 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 		t.Fatalf("direct/block потерялись: %s", rs)
 	}
 
-	// Глобальные серверы не должны просочиться: outbound основного сервера —
-	// единственный proxy-tagged.
+	// Глобальные серверы не должны просочиться: у основного нет sv:-дубля.
 	for _, ob := range obs {
 		m, _ := ob.(map[string]any)
-		if tg, _ := m["tag"].(string); tg == "sv:s1" {
-			t.Fatalf("основной сервер дублируется как alias")
+		if tg, _ := m["tag"].(string); tg == "sv:s1" || tg == "sv:s2" {
+			t.Fatalf("сервер дублируется как alias: %s", tg)
 		}
+	}
+	// Дефолт (первый outbound) — выбранный сервер с тегом rule-1.
+	first, _ := obs[0].(map[string]any)
+	if tg, _ := first["tag"].(string); tg != "rule-1" {
+		t.Fatalf("дефолтный аутбаунд не выбранный сервер: %v", tg)
 	}
 }
 
@@ -96,7 +100,7 @@ func TestBuildForProxyProfileRoutingOff(t *testing.T) {
 				URI: "vless://u@h:1?type=tcp&security=tls#one"},
 		},
 	}
-	res, err := BuildForProxyProfile(proxyTestStore(), pp)
+	res, err := BuildProfileConfig(proxyTestStore(), pp)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -111,7 +115,7 @@ func TestBuildForProxyProfileRoutingOff(t *testing.T) {
 
 // Профиль без серверов — понятная ошибка, а не паника.
 func TestBuildForProxyProfileEmpty(t *testing.T) {
-	if _, err := BuildForProxyProfile(proxyTestStore(), &config.ProxyProfile{ID: "pp3", Name: "пусто"}); err == nil {
+	if _, err := BuildProfileConfig(proxyTestStore(), &config.ProxyProfile{ID: "pp3", Name: "пусто"}); err == nil {
 		t.Fatalf("ожидали ошибку пустого профиля")
 	}
 }

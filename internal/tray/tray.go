@@ -677,7 +677,7 @@ func onReady(socketPath string) {
 			}
 			ensureDaemon(socketPath)
 		}
-		res, err := generator.BuildForProxyProfile(store, pp)
+		res, err := generator.BuildProfileConfig(store, pp)
 		if err != nil {
 			actionErr = err.Error()
 			return
