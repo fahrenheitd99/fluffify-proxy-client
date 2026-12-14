@@ -26,10 +26,12 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 	pp := &config.ProxyProfile{
 		ID:               "pp1",
 		Name:             "Изолированный",
-		SelectedServerID: "s1",
+		SelectedServerID: "s2", // устаревшее поле — генератор его игнорирует
 
 		Rules: []config.RoutingRule{
 			{ID: "r1", Name: "ru", Enabled: true, Domains: []string{"geosite:ru"}, Outbound: "sv:s2"},
+			{ID: "r4", Name: "ghost", Enabled: true, Domains: []string{"example.net"}, Outbound: "sv:nope"},
+			{ID: "r5", Name: "legacy", Enabled: true, Domains: []string{"example.org"}, Outbound: "proxy"},
 			{ID: "r2", Name: "ads", Enabled: true, Domains: []string{"geosite:ads"}, Outbound: "block"},
 			{ID: "r3", Name: "lan", Enabled: true, IPs: []string{"192.168.0.0/16"}, Outbound: "direct"},
 		},
@@ -59,9 +61,15 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 			}
 		}
 	}
-	// Каждый сервер — свой аутбаунд rule-N; основной s1 — rule-1 и дефолт.
+	// Каждый сервер — свой аутбаунд rule-N в порядке списка; «основного»
+	// сервера нет: первым стоит rule-1 (Servers[0]) независимо от
+	// SelectedServerID.
 	if !tags["rule-1"] || !tags["rule-2"] || !tags["direct"] || !tags["block"] {
 		t.Fatalf("нет ожидаемых аутбаундов: %v", tags)
+	}
+	first, _ := obs[0].(map[string]any)
+	if tg, _ := first["tag"].(string); tg != "rule-1" {
+		t.Fatalf("первым должен быть rule-1 (Servers[0]), получили %v", tg)
 	}
 
 	rt, _ := doc["routing"].(map[string]any)
@@ -76,6 +84,11 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 	if !strings.Contains(rs, `"outboundTag":"block"`) || !strings.Contains(rs, `"outboundTag":"direct"`) {
 		t.Fatalf("direct/block потерялись: %s", rs)
 	}
+	// Осиротевшая ссылка (sv:nope) и мусорный тег ("proxy") в конфиг не
+	// попадают: правило перенаправляется только туда, куда задал юзер.
+	if strings.Contains(rs, "example.net") || strings.Contains(rs, `"outboundTag":"proxy"`) {
+		t.Fatalf("осиротевшие/мусорные правила просочились: %s", rs)
+	}
 
 	// Глобальные серверы не должны просочиться: у основного нет sv:-дубля.
 	for _, ob := range obs {
@@ -83,11 +96,6 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 		if tg, _ := m["tag"].(string); tg == "sv:s1" || tg == "sv:s2" {
 			t.Fatalf("сервер дублируется как alias: %s", tg)
 		}
-	}
-	// Дефолт (первый outbound) — выбранный сервер с тегом rule-1.
-	first, _ := obs[0].(map[string]any)
-	if tg, _ := first["tag"].(string); tg != "rule-1" {
-		t.Fatalf("дефолтный аутбаунд не выбранный сервер: %v", tg)
 	}
 }
 

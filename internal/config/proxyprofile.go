@@ -25,7 +25,8 @@ type ProxyProfile struct {
 	UserAgent string `json:"user_agent,omitempty"`
 	HWID      string `json:"hwid,omitempty"`
 
-	// SelectedServerID — основной аутбаунд профиля (как выбранный сервер
+	// SelectedServerID — устаревшее поле: понятия «основного сервера» в
+	// профиле больше нет, направление задаётся правилами. Не используется.
 	// в глобальном списке): трафик без совпадений с правилами идёт в него.
 	SelectedServerID string `json:"selected_server_id,omitempty"`
 
@@ -114,12 +115,9 @@ func (pp *ProxyProfile) FindServer(id string) *Profile {
 	return nil
 }
 
-// ServerActive сообщает, используется ли сервер как аутбаунд: основной
-// (SelectedServerID) или вписан в какое-то правило ("sv:<id>").
+// ServerActive сообщает, используется ли сервер как аутбаунд — вписан
+// ли он в какое-то правило ("sv:<id>").
 func (pp *ProxyProfile) ServerActive(id string) bool {
-	if pp.SelectedServerID == id {
-		return true
-	}
 	for _, r := range pp.Rules {
 		if r.Outbound == "sv:"+id {
 			return true

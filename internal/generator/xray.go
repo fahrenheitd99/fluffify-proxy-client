@@ -1049,12 +1049,12 @@ func applyRoutingToRaw(doc map[string]any, rp *config.RoutingProfile) bool {
 //
 // Схема аутбаундов:
 //   - каждый сервер профиля — отдельный аутбаунд с тегом "rule-N"
-//     (N — позиция сервера в списке профиля, начиная с 1);
-//   - выбранный сервер (SelectedServerID) ставится ПЕРВЫМ в списке —
-//     он же дефолт для трафика, не попавшего под правила;
+//     (N — позиция сервера в списке профиля, начиная с 1); порядок
+//     аутбаундов повторяет порядок списка, никакого «основного» сервера;
 //   - "direct" (freedom) и "block" (blackhole) — отдельные аутбаунды;
 //   - правило со ссылкой "sv:<id>" получает в outboundTag тег своего
-//     сервера ("rule-N"); осиротевшие/испорченные ссылки — тег выбранного.
+//     сервера ("rule-N"); правило с осиротевшей/испорченной ссылкой
+//     в конфиг НЕ попадает — юзер видит метку ⚠ и перезадает сам.
 //
 // Raw-JSON сервер обрабатывается как источник АУТБАУНДОВ: провайдерский
 // routing, dns, inbounds и meta вычищаются полностью — роутинг профиля
@@ -1078,10 +1078,6 @@ func BuildProfileConfig(store *config.Store, pp *config.ProxyProfile) (*BuildRes
 
 	if len(pp.Servers) == 0 {
 		return nil, fmt.Errorf("в профиле %q нет серверов — добавь подписку или ключ", pp.Name)
-	}
-	primary := pp.FindServer(pp.SelectedServerID)
-	if primary == nil {
-		primary = &pp.Servers[0]
 	}
 
 	// Аутбаунды серверов: для URI — один BuildOutbound с тегом rule-N,
@@ -1112,9 +1108,16 @@ func BuildProfileConfig(store *config.Store, pp *config.ProxyProfile) (*BuildRes
 			serverOuts = append(serverOuts, obs...)
 		}
 	}
-	defTag := tagOf[primary.ID]
-	if defTag == "" {
-		return nil, fmt.Errorf("основной сервер %q не разобран", primary.Name)
+	if len(serverOuts) == 0 {
+		return nil, fmt.Errorf("ни один сервер профиля %q не разобран", pp.Name)
+	}
+	// Первый аутбаунд (первый сервер списка) — технический дефолт формата
+	// xray для трафика вне правил; понятия «основного сервера» в профиле нет.
+	firstTag := ""
+	for _, ob := range serverOuts {
+		m, _ := ob.(map[string]any)
+		firstTag, _ = m["tag"].(string)
+		break
 	}
 
 	var assetDir string
@@ -1127,40 +1130,29 @@ func BuildProfileConfig(store *config.Store, pp *config.ProxyProfile) (*BuildRes
 		}
 	}
 
-	// Копия правил: rp.Rules не должен делить массив с pp.Rules.
-	rules := append([]config.RoutingRule(nil), pp.Rules...)
-	for i := range rules {
-		out := rules[i].Outbound
-		if out == "" || out == "direct" || out == "block" {
-			continue
-		}
-		if strings.HasPrefix(out, "sv:") {
-			if t := tagOf[strings.TrimPrefix(out, "sv:")]; t != "" {
-				rules[i].Outbound = t
-			} else {
-				rules[i].Outbound = defTag
+	// В конфиг попадают только правила, юзеру понятные: direct/block и
+	// ссылки на существующие серверы. Осиротевшие sv: и мусорные теги
+	// ("proxy" от старых версий) молча не перенаправляем — юзер видит
+	// метку ⚠ в списке правил и перезадает аутбаунд сам.
+	rules := make([]config.RoutingRule, 0, len(pp.Rules))
+	for _, r := range pp.Rules {
+		switch {
+		case r.Outbound == "direct" || r.Outbound == "block":
+			rules = append(rules, r)
+		case strings.HasPrefix(r.Outbound, "sv:"):
+			t := tagOf[strings.TrimPrefix(r.Outbound, "sv:")]
+			if t == "" {
+				continue // сервера нет (удалён или не разобран) — правило мимо
 			}
-		} else if !strings.HasPrefix(out, "rule-") {
-			rules[i].Outbound = defTag // "proxy" и прочий мусор — на выбранный
+			rr := r
+			rr.Outbound = t
+			rules = append(rules, rr)
 		}
 	}
 	rp.Rules = rules
 
-	// Выбранный сервер — первым (дефолт), остальные — в порядке списка.
-	outbounds := make([]any, 0, len(serverOuts)+3)
-	for _, ob := range serverOuts {
-		m, _ := ob.(map[string]any)
-		if t, _ := m["tag"].(string); t == defTag {
-			outbounds = append(outbounds, ob)
-			break
-		}
-	}
-	for _, ob := range serverOuts {
-		m, _ := ob.(map[string]any)
-		if t, _ := m["tag"].(string); t != defTag {
-			outbounds = append(outbounds, ob)
-		}
-	}
+	// Аутбаунды — в порядке списка серверов.
+	outbounds := append([]any(nil), serverOuts...)
 	outbounds = append(outbounds,
 		map[string]any{"tag": "direct", "protocol": "freedom"},
 		map[string]any{"tag": "block", "protocol": "blackhole"})
@@ -1183,7 +1175,7 @@ func BuildProfileConfig(store *config.Store, pp *config.ProxyProfile) (*BuildRes
 			rulesJSON, _ = r["rules"].([]any)
 		}
 	}
-	if userRules := buildRoutingRules(rp.Rules, defTag, "direct", "block"); len(userRules) > 0 {
+	if userRules := buildRoutingRules(rp.Rules, firstTag, "direct", "block"); len(userRules) > 0 {
 		rulesJSON = append(rulesJSON, userRules...)
 	}
 	if len(rulesJSON) > 0 {

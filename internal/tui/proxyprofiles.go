@@ -204,7 +204,7 @@ func (m model) ppOutboundLabel(out string) string {
 		}
 		return "SRV · сервер не найден, перезадай"
 	default:
-		return "основной сервер профиля"
+		return "неизвестный аутбаунд, перезадай"
 	}
 }
 
@@ -379,10 +379,15 @@ func (m *model) ppStepOutbound(ruleIdx int, fromForm bool, forward bool) bool {
 	return true
 }
 
-// ppBadge — бейдж действия в списке правил: DIR/BLK/PRX как в глобальном
+// ppBadge — бейдж действия в списке правил: DIR/BLK как в глобальном
 // роутинге, SRV — для ссылок на серверы профиля; осиротевшая ссылка
-// (сервер удалён) помечается ⚠ — правило нужно перезадать.
+// (сервер удалён) помечается ⚠ — правило нужно перезадать. Мусорные
+// теги старых версий ("proxy" и пр.) тоже помечаются ⚠.
 func ppBadge(out string, pp *config.ProxyProfile) string {
+	switch out {
+	case "direct", "block":
+		return formatOutboundBadge(out)
+	}
 	if strings.HasPrefix(out, "sv:") {
 		id := strings.TrimPrefix(out, "sv:")
 		for i := range pp.Servers {
@@ -392,7 +397,7 @@ func ppBadge(out string, pp *config.ProxyProfile) string {
 		}
 		return styleYellow.Render("SRV·⚠")
 	}
-	return formatOutboundBadge(out)
+	return styleYellow.Render("OUT·⚠")
 }
 
 // --- Сквозной список пунктов открытого профиля ---
@@ -733,13 +738,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
 			m.ppSyncScroll()
 		case ppPtServer:
-			pp.SelectedServerID = pp.Servers[line.sub].ID
-			m.ppSave()
-			if m.ppRunning(pp.ID) {
-				return m.beginConnectProxy(*pp, "Переподключение профиля…")
-			}
-			m.notice = "Основной сервер профиля выбран"
-			m.noticeErr = nil
+			// Сервер — просто аутбаунд: направление задаётся правилами.
+			// Ручного выбора «основного» в профиле нет и кружок руками
+			// не переключается.
 		case ppPtRule:
 			m.ppRuleForm = m.ppRuleFromExisting(line.sub, pp.Rules[line.sub])
 		}
@@ -835,17 +836,10 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m model) ppDeleteServer(idx int) (tea.Model, tea.Cmd) {
 	pp := m.ppOpen
-	srvID := pp.Servers[idx].ID
 	pp.Servers = append(pp.Servers[:idx], pp.Servers[idx+1:]...)
-	if pp.SelectedServerID == srvID {
-		pp.SelectedServerID = ""
-	}
-	// Правила, ссылающиеся на удалённый сервер, возвращаются на proxy.
-	for i := range pp.Rules {
-		if pp.Rules[i].Outbound == "sv:"+srvID {
-			pp.Rules[i].Outbound = "proxy"
-		}
-	}
+	// Правила, ссылающиеся на удалённый сервер, остаются осиротевшими:
+	// в конфиг они не попадают, в списке виден бейдж ⚠ — юзер перезадает
+	// аутбаунд сам. Молчаливо не подменяем их несуществующим тегом.
 	m.ppSave()
 	if m.ppCursor >= len(m.ppFlat()) {
 		m.ppCursor = maxInt(0, len(m.ppFlat())-1)
@@ -1483,14 +1477,6 @@ func replaceProxySubServers(pp *config.ProxyProfile, subID string, incoming []co
 		kept = append(kept, it)
 	}
 	pp.Servers = kept
-	// Если выбранный сервер пропал из обновлённой подписки — вернуть
-	// выбор на первый доступный, чтобы кружок основного не «повисал».
-	if pp.SelectedServerID != "" && pp.FindServer(pp.SelectedServerID) == nil {
-		pp.SelectedServerID = ""
-		if len(pp.Servers) > 0 {
-			pp.SelectedServerID = pp.Servers[0].ID
-		}
-	}
 }
 
 // --- Отрисовка ---
