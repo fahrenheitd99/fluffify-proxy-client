@@ -509,12 +509,27 @@ func (m model) ppFlatRules() []ppLine {
 	return flat
 }
 
+// ppServerInRules — задействован ли сервер во включённых правилах профиля
+// (ссылка "sv:<id>"). Активных серверов может быть несколько — по одному
+// на каждое правило.
+func (m model) ppServerInRules(pp *config.ProxyProfile, id string) bool {
+	for _, r := range pp.Rules {
+		if r.Enabled && r.Outbound == "sv:"+id {
+			return true
+		}
+	}
+	return false
+}
+
 // ppServerMark — точка перед сервером как в глобальном списке: ● акцентом
 // у подключённой (основной при запущенном профиле), серый ○ у последней
 // выбранной (когда профиль не запущен), у остальных — пусто.
+// Кружок автоматический и руками не переключается: помечены только
+// серверы, задействованные во включённых правилах. Основной (дефолтный)
+// сервер без правил остаётся серым — он виден подписью в правилах.
 func (m model) ppServerMark(idx int) string {
 	pp := m.ppOpen
-	if pp.Servers[idx].ID != pp.SelectedServerID {
+	if !m.ppServerInRules(pp, pp.Servers[idx].ID) {
 		return "  "
 	}
 	if m.ppRunning(pp.ID) {

@@ -179,8 +179,9 @@ func TestBuildProfileConfigRawServer(t *testing.T) {
 	if _, ok := doc["meta"]; ok {
 		t.Fatalf("провайдерский meta не должен присутствовать")
 	}
-	// Аутбаунды: первичный raw → rule-1 (дефолт, первым), URI → rule-2,
-	// родные direct-out/block-out сохраняются.
+	// Аутбаунды: первичный raw → rule-1 (дефолт, первым), URI → rule-2;
+	// провайдерские freedom/blackhole/dns не тянутся (наши direct/block
+	// единственные, иначе дубли тегов валят ядро).
 	obs, _ := doc["outbounds"].([]any)
 	tags := map[string]bool{}
 	for _, item := range obs {
@@ -188,7 +189,10 @@ func TestBuildProfileConfigRawServer(t *testing.T) {
 		tg, _ := m["tag"].(string)
 		tags[tg] = true
 	}
-	for _, want := range []string{"rule-1", "rule-2", "direct", "block", "direct-out", "block-out"} {
+	for _, want := range []string{"rule-1", "rule-2", "direct", "block"} {
+		if tags["direct-out"] || tags["block-out"] {
+			t.Fatalf("служебные аутбаунды провайдера не должны тянуться: %v", tags)
+		}
 		if !tags[want] {
 			t.Fatalf("нет аутбаунда %s: %v", want, tags)
 		}

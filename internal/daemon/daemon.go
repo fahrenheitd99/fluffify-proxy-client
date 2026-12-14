@@ -419,6 +419,27 @@ func (d *Daemon) handleStop(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, d.statusSnapshot())
 }
 
+// lastCoreReason — последняя содержательная строка логов ядра: чтобы при
+// аварийной смерти сразу было видно, чем именно ядро недовольно.
+func (d *Daemon) lastCoreReason() string {
+	logs := d.runner.Logs()
+	last := ""
+	for i := len(logs) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(logs[i])
+		if l == "" {
+			continue
+		}
+		if strings.HasPrefix(l, "[runner]") {
+			if strings.Contains(l, "ошибкой") {
+				last = l
+			}
+			continue
+		}
+		return l
+	}
+	return last
+}
+
 // coreDied вызывается раннером, когда ядро завершилось само (не по Stop и
 // не при выключении демона). Чтобы инет не «отваливался» до ручного
 // вмешательства, перезапускаем ядро на последнем конфиге. Частые смерти
@@ -446,10 +467,26 @@ func (d *Daemon) coreDied(crashed bool) {
 	if !tooMany {
 		d.crashRestarts = append(kept, now)
 	}
-	sinceStart := now.Sub(d.startedAt)
+	sinceStart := time.Duration(0)
+	if !d.startedAt.IsZero() {
+		sinceStart = now.Sub(d.startedAt)
+	}
 	d.mu.Unlock()
 
+	// Ядро, умершее сразу после старта, рестартовать бессмысленно: конфиг
+	// не рабочий, повтор только зациклит ошибки.
+	if sinceStart > 0 && sinceStart < 2*time.Second {
+		applog.Fail("core exited immediately — конфиг не рабочий, рестарт отменён",
+			nil, "worked_for", sinceStart.String())
+		if reason := d.lastCoreReason(); reason != "" {
+			applog.Fail("core last log", nil, "line", reason)
+		}
+		return
+	}
 	applog.Fail("core exited unexpectedly", nil, "worked_for", sinceStart.String())
+	if reason := d.lastCoreReason(); reason != "" {
+		applog.Fail("core last log", nil, "line", reason)
+	}
 	if tooMany {
 		applog.Fail("core restart skipped: слишком часто за 10 минут", nil)
 		return

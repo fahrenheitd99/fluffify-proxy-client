@@ -1233,14 +1233,19 @@ func rawProfileOutbounds(raw []byte, newTag string) ([]any, error) {
 			continue
 		}
 		proto, _ := ob["protocol"].(string)
+		switch proto {
+		case "freedom", "blackhole", "dns", "api", "metrics", "socks", "http":
+			// служебные не тянем: у нас свои direct/block, а провайдерский
+			// dns-аутбаунд дублирует тег xray-tui-dns от ensureTUNDNS —
+			// xray падает с "duplicate tag" сразу после старта
+			continue
+		}
 		if !retagged {
-			switch proto {
-			case "freedom", "blackhole", "dns", "api", "metrics":
-				// служебные — оставляем как есть, первичным не считаем
-			default:
-				ob["tag"] = newTag
-				retagged = true
-			}
+			ob["tag"] = newTag
+			retagged = true
+		} else if tg, _ := ob["tag"].(string); tg == "direct" || tg == "block" ||
+			strings.HasPrefix(tg, "rule-") || tg == newTag {
+			ob["tag"] = tg + "-raw" // коллизия с нашими тегами недопустима
 		}
 		out = append(out, ob)
 	}
