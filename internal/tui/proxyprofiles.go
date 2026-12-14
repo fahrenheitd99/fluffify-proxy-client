@@ -664,6 +664,11 @@ func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
 				m.noticeErr = apperr.New("ui", "pp_delete_failed", err)
 				return m, nil
 			}
+			// Удалённый профиль не должен оставаться последним активным.
+			if m.store.Settings.ActiveProxyProfileID == pp.ID {
+				m.store.Settings.ActiveProxyProfileID = ""
+				_ = m.store.Save()
+			}
 			m.refreshPPs()
 			if m.ppListCursor >= len(m.pps) {
 				m.ppListCursor = maxInt(0, len(m.pps)-1)
@@ -1421,8 +1426,9 @@ func (m model) connectProxyCmd(pp config.ProxyProfile) tea.Cmd {
 			return actionDoneMsg{err: err}
 		}
 		// Глобальный выбранный сервер (Settings.ActiveProfileID) не меняем:
-		// изолированный профиль независим от глобального списка.
-		return actionDoneMsg{status: st}
+		// изолированный профиль независим от глобального списка. Запоминаем
+		// профиль как последний активный — для автоподключения.
+		return actionDoneMsg{status: st, ppID: pp.ID}
 	}
 }
 

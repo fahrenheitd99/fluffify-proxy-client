@@ -80,9 +80,14 @@ type Settings struct {
 	HWID            string `json:"hwid"`
 	DefaultUA       string `json:"default_ua"`
 	ActiveProfileID string `json:"active_profile_id,omitempty"`
-	WindowCols      int    `json:"window_cols"`
-	WindowLines     int    `json:"window_lines"`
-	Terminal        string `json:"terminal,omitempty"`
+
+	// ActiveProxyProfileID — последний активный профиль прокси (аналог
+	// ActiveProfileID для нод): подключение запоминает его, отключение не
+	// стирает; автоподключение демона поднимает его, если он задан.
+	ActiveProxyProfileID string `json:"active_proxy_profile_id,omitempty"`
+	WindowCols           int    `json:"window_cols"`
+	WindowLines          int    `json:"window_lines"`
+	Terminal             string `json:"terminal,omitempty"`
 
 	Mode         string `json:"mode"`
 	PingMode     string `json:"ping_mode"`

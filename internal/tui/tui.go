@@ -84,8 +84,11 @@ type statusMsg struct {
 type actionDoneMsg struct {
 	status    *ipc.StatusResponse
 	profileID string
-	notice    string
-	err       error
+	// ppID — ID профиля прокси ("pp:<id>" без префикса): подключение
+	// запоминает его как последний активный для автоподключения.
+	ppID   string
+	notice string
+	err    error
 	// profile — профиль, который подключали (нужен для авто-починки TUN).
 	profile *config.Profile
 }
@@ -352,6 +355,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if msg.profileID != "" {
 				m.store.Settings.ActiveProfileID = msg.profileID
+				// Нода стала последней активной — сбрасываем профиль прокси.
+				m.store.Settings.ActiveProxyProfileID = ""
+				_ = m.store.Save()
+			}
+			if msg.ppID != "" {
+				// Профиль прокси стал последним активным (нода не трогается:
+				// профиль изолирован от глобального списка).
+				m.store.Settings.ActiveProxyProfileID = msg.ppID
+				_ = m.store.Save()
 			}
 			m.notice = msg.notice
 			m.noticeErr = nil

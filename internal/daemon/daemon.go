@@ -185,6 +185,15 @@ func (d *Daemon) tryAutoConnect() {
 	if err != nil || !store.Settings.AutoConnect {
 		return
 	}
+	// Последний активный профиль прокси имеет приоритет: подключение
+	// запоминает его так же, как ноду (Settings.ActiveProxyProfileID).
+	if store.Settings.ActiveProxyProfileID != "" {
+		if prof := activeProxyProfile(store); prof != nil {
+			if d.autoConnectProxy(store, prof) {
+				return
+			}
+		}
+	}
 	prof := store.ActiveProfile()
 	if prof == nil {
 		return
@@ -223,6 +232,59 @@ func (d *Daemon) tryAutoConnect() {
 
 	fmt.Printf("[daemon] автоподключение: %s (%s)\n", prof.Name, store.Settings.Mode)
 	applog.Event("autoconnect", "profile", prof.Name, "mode", store.Settings.Mode)
+}
+
+// activeProxyProfile — последний активный профиль прокси (если существует).
+func activeProxyProfile(store *config.Store) *config.ProxyProfile {
+	pps, err := config.LoadProxyProfiles()
+	if err != nil {
+		return nil
+	}
+	for i := range pps {
+		if pps[i].ID == store.Settings.ActiveProxyProfileID {
+			return &pps[i]
+		}
+	}
+	return nil
+}
+
+// autoConnectProxy — поднять ядро на профиле прокси; true, если запуск
+// состоялся (или профиль найден и запущен).
+func (d *Daemon) autoConnectProxy(store *config.Store, prof *config.ProxyProfile) bool {
+	res, err := generator.BuildProfileConfig(store, prof)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[daemon] автоподключение пропущено: %v\n", err)
+		return true
+	}
+	if cfg := d.devPatchedConfig(res.Config); cfg != nil {
+		res.Config = cfg
+	}
+	d.mu.Lock()
+	d.lastConfig = append([]byte(nil), res.Config...)
+	d.lastAssetDir = res.AssetDir
+	d.mu.Unlock()
+
+	if err := d.runner.Start(res.Config, res.AssetDir); err != nil {
+		fmt.Fprintf(os.Stderr, "[daemon] ошибка автоподключения: %v\n", err)
+		applog.Fail("autoconnect failed", err, "profile", prof.Name)
+		return true
+	}
+
+	d.mu.Lock()
+	d.startedAt = time.Now()
+	d.activeProfile = prof.Name
+	d.activeProfileID = "pp:" + prof.ID
+	d.socksAddr = res.SocksAddr
+	d.httpAddr = res.HTTPAddr
+	d.mixed = res.Mixed
+	d.proxyAuth = res.ProxyAuth
+	d.mode = store.Settings.Mode
+	d.tunName = store.Settings.TUNInterface
+	d.mu.Unlock()
+
+	fmt.Printf("[daemon] автоподключение: %s (%s)\n", prof.Name, store.Settings.Mode)
+	applog.Event("autoconnect", "profile", prof.Name, "mode", store.Settings.Mode, "proxy_profile", prof.ID)
+	return true
 }
 
 func (d *Daemon) broadcastLog(line string) {
