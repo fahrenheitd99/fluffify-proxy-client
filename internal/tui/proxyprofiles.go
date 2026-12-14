@@ -1385,7 +1385,7 @@ func syncProxyProfileSubs(pp *config.ProxyProfile) error {
 		servers := make([]config.Profile, 0, len(res.Items))
 		for _, it := range res.Items {
 			servers = append(servers, config.Profile{
-				ID:       config.NewID(),
+				ID:       config.SubServerID(sub.ID, it.URI),
 				Name:     it.Name,
 				Type:     it.Type,
 				Protocol: it.Protocol,
@@ -1410,6 +1410,14 @@ func replaceProxySubServers(pp *config.ProxyProfile, subID string, incoming []co
 		}
 	}
 	pp.Servers = append(kept, incoming...)
+	// Если выбранный сервер пропал из обновлённой подписки — вернуть
+	// выбор на первый доступный, чтобы кружок основного не «повисал».
+	if pp.SelectedServerID != "" && pp.FindServer(pp.SelectedServerID) == nil {
+		pp.SelectedServerID = ""
+		if len(pp.Servers) > 0 {
+			pp.SelectedServerID = pp.Servers[0].ID
+		}
+	}
 }
 
 // --- Отрисовка ---

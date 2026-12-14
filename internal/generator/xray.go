@@ -1083,11 +1083,24 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 		primary = &pp.Servers[0]
 	}
 
-	// Основной сервер в конфиге — outbound "proxy", тега "sv:<id>" у него
-	// нет: правила, указывающие на него, иначе ссылались бы на
-	// несуществующий outbound (соединения обрывались).
+	// outboundTag правил должен указывать на РЕАЛЬНО существующий аутбаунд:
+	// в конфиге есть "proxy" (основной сервер), "direct", "block" и
+	// "sv:<id>" только у тех URI-серверов, что попали в конфиг. Всё
+	// остальное (основной сервер, raw-узлы, узлы с битым URI, осиротевшие
+	// ID после обновления подписки) падает на "proxy" — иначе соединения
+	// обрывались (TLS: PR_END_OF_FILE_ERROR).
+	valid := map[string]bool{"proxy": true, "direct": true, "block": true}
+	for i := range pp.Servers {
+		srv := &pp.Servers[i]
+		if srv.ID == primary.ID || srv.Type == config.ProfileTypeRaw || srv.URI == "" {
+			continue
+		}
+		if _, err := parser.ParseURI(srv.URI); err == nil {
+			valid["sv:"+srv.ID] = true
+		}
+	}
 	for i := range rp.Rules {
-		if rp.Rules[i].Outbound == "sv:"+primary.ID {
+		if rp.Rules[i].Outbound != "" && !valid[rp.Rules[i].Outbound] {
 			rp.Rules[i].Outbound = "proxy"
 		}
 	}

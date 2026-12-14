@@ -561,6 +561,14 @@ func NewID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// SubServerID — детерминированный ID сервера из подписки: одинаков при
+// повторном обновлении той же подписки (URI не изменился). Так выбранный
+// сервер и правила, ссылающиеся на "sv:<id>", переживают синк.
+func SubServerID(subID, uri string) string {
+	sum := sha256.Sum256([]byte(subID + "|" + uri))
+	return hex.EncodeToString(sum[:6])
+}
+
 func GenerateHWID() string {
 	seed := machineSeed()
 	if seed == "" {
