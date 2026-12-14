@@ -985,6 +985,23 @@ func (m model) toggleConnection() (tea.Model, tea.Cmd) {
 	if m.busy {
 		return m, nil
 	}
+	// Вкладка «Профили прокси»: кнопка сверху управляет выбранным профилем.
+	if m.tab == tabSubs {
+		var pp *config.ProxyProfile
+		if m.ppOpen != nil {
+			p := *m.ppOpen
+			pp = &p
+		} else if m.ppListCursor >= 0 && m.ppListCursor < len(m.pps) {
+			p := m.pps[m.ppListCursor]
+			pp = &p
+		}
+		if pp != nil {
+			if m.ppRunning(pp.ID) {
+				return m.beginDisconnect()
+			}
+			return m.beginConnectProxy(*pp, "Подключение профиля…")
+		}
+	}
 	if m.status != nil && m.status.Running {
 		return m.beginDisconnect()
 	}

@@ -416,10 +416,10 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	if row.point < 0 {
 		return m, nil
 	}
-	m.ppCursor = row.point
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Клик по заголовку группы — свернуть/развернуть подписку.
+		// Клик по заголовку группы — свернуть/развернуть подписку,
+		// сам заголовок выделением не трогаем.
 		if btn == tea.MouseButtonLeft {
 			m.ppCollapsed[flat[row.point].gid] = !m.ppCollapsed[flat[row.point].gid]
 			m.ppSyncScroll()
