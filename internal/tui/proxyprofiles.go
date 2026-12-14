@@ -1671,14 +1671,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 		// В превью — только заголовки подписок; серверы — в секции.
 		var out []string
 		for _, g := range m.ppGroups() {
-			flatIdx := -1
-			for j, ln := range flat {
-				if ln.kind == ppPtGroupHdr && ln.gid == g.gid {
-					flatIdx = j
-					break
-				}
-			}
-			out = append(out, m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), flatIdx, cur, false))
+			out = append(out, m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), -1, -1, false))
 		}
 		return out
 	})
@@ -1689,7 +1682,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 		}
 		var out []string
 		for i, r := range pp.Rules {
-			out = append(out, m.ppRuleLine(w, i, cur, r))
+			out = append(out, m.ppRuleLine(w, i, -1, r))
 		}
 		return out
 	})
