@@ -59,6 +59,10 @@ func (m model) footerBtnEnabled(id footerBtnID) bool {
 		return false
 
 	case btnPing:
+		if m.ppOpen != nil {
+			// Открытый профиль: пинг активен во вкладке «Сервера».
+			return m.ppSection == ppSecServers
+		}
 		return m.tab == tabServers && len(m.store.Profiles) > 0
 
 	case btnRefresh:

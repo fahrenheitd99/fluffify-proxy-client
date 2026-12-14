@@ -233,6 +233,7 @@ type ppOutPickerState struct {
 	cursor   int
 	scroll   int // окно прокрутки (модалка может не влезать)
 	hover    int // строка под курсором мыши (подсветка заголовков групп; -1)
+
 }
 
 // ppPickerRows — строки модалки: direct, block, затем серверы профиля
@@ -327,6 +328,8 @@ func (m model) handlePPOutPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.ppOutPicker = ppOutPickerState{}
 		return m, nil
+	case "p", "P":
+		return m.ppPingPickerCmd()
 	case "up", "k":
 		if m.ppOutPicker.cursor > 0 {
 			m.ppOutPicker.cursor--
@@ -860,6 +863,24 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if len(pp.Subscriptions) > 0 && m.ppSection != ppSecRules {
 			return m, m.syncProxySubsCmd()
 		}
+	case "p", "P":
+		// Пинг серверов профиля — как в глобальном списке серверов:
+		// p — выделенный, P — все. Способ и настройки — глобальные.
+		if m.ppOutPicker.active || m.ppSection == ppSecRules {
+			return m, nil
+		}
+		if key == "p" && line.kind == ppPtServer {
+			sv := pp.Servers[line.sub]
+			return m.ppPingNodes([]ppPingItem{{svID: "sv:" + sv.ID, prof: sv}})
+		}
+		if key == "P" {
+			items := make([]ppPingItem, 0, len(pp.Servers))
+			for _, srv := range pp.Servers {
+				items = append(items, ppPingItem{svID: "sv:" + srv.ID, prof: srv})
+			}
+			return m.ppPingNodes(items)
+		}
+		return m, nil
 	case "d":
 		switch line.kind {
 		case ppPtServer:
@@ -1679,6 +1700,70 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 
 // ppServerLine — строка сервера как в глобальном списке: точка и тег
 // протокола.
+// ppPingItem — нода профиля для пинга: ключ результата "sv:<serverID>".
+type ppPingItem struct {
+	svID string
+	prof config.Profile
+}
+
+// ppPingNodes — пинг нод профиля той же механикой, что глобальные серверы:
+// те же pingState/formatPing/настройки (способ пинга — из глобальных
+// настроек; режим tcping здесь не используется — обычный proxy_head-замер).
+func (m model) ppPingNodes(items []ppPingItem) (tea.Model, tea.Cmd) {
+	if len(items) == 0 {
+		return m, nil
+	}
+	workers := 16
+	if m.store.Settings.PingMode == config.PingModeICMP {
+		workers = 32
+	}
+	sem := make(chan struct{}, workers)
+	cmds := make([]tea.Cmd, 0, len(items))
+	for _, it := range items {
+		m.pings[it.svID] = pingState{loading: true}
+		cmds = append(cmds, m.ppPingNodeCmd(it.svID, it.prof, sem))
+	}
+	m.notice = fmt.Sprintf("Пингую %d серверов (%s)...", len(items), pingModeLabel(m.store.Settings.PingMode))
+	m.noticeErr = nil
+	return m, tea.Batch(cmds...)
+}
+
+// ppPingNodeCmd — тот же pingProfileCmd, но ключ результата "sv:<id>",
+// чтобы пинг видели и вкладка «Сервера», и модалка аутбаунда.
+func (m model) ppPingNodeCmd(svID string, prof config.Profile, sem chan struct{}) tea.Cmd {
+	inner := m.pingProfileCmd(prof, sem)
+	return func() tea.Msg {
+		msg := inner()
+		if pm, ok := msg.(pingResultMsg); ok {
+			pm.profileID = svID
+			return pm
+		}
+		return msg
+	}
+}
+
+// ppPingPickerCmd — пинг всех серверов модалки аутбаунда.
+func (m model) ppPingPickerCmd() (tea.Model, tea.Cmd) {
+	if m.ppOpen == nil || !m.ppOutPicker.active {
+		return m, nil
+	}
+	rows := m.ppPickerRows()
+	items := make([]ppPingItem, 0, len(rows))
+	for _, r := range rows {
+		if r.isHeader {
+			continue
+		}
+		id := strings.TrimPrefix(r.out, "sv:")
+		for i := range m.ppOpen.Servers {
+			if m.ppOpen.Servers[i].ID == id {
+				items = append(items, ppPingItem{svID: r.out, prof: m.ppOpen.Servers[i]})
+				break
+			}
+		}
+	}
+	return m.ppPingNodes(items)
+}
+
 func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 	pp := m.ppOpen
 	srv := pp.Servers[idx]
@@ -1690,16 +1775,22 @@ func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 	dot := m.ppServerMark(idx)
 	protoTag := styleMuted.Render(fmt.Sprintf("[%-5s] ", shortProto(srv.Protocol)))
 
+	right := ""
+	if ps, ok := m.pings["sv:"+srv.ID]; ok {
+		right = " " + formatPing(ps)
+	}
+
 	leftFixed := termWidth(prefix) + termWidth(dot) + termWidth(protoTag)
-	nameMax := maxInt(8, w-leftFixed-1)
+	rightW := termWidth(right)
+	nameMax := maxInt(8, w-leftFixed-rightW-1)
 
 	nameText := clipLine(uiutil.Display(srv.Name), nameMax)
 	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		nameText = styleCursorRow.Render(nameText)
 	}
 
-	pad := maxInt(0, w-leftFixed-termWidth(nameText))
-	serverLine := clipLine(prefix+dot+protoTag+nameText+strings.Repeat(" ", pad), w)
+	pad := maxInt(0, w-leftFixed-termWidth(nameText)-rightW)
+	serverLine := clipLine(prefix+dot+protoTag+nameText+strings.Repeat(" ", pad)+right, w)
 	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		serverLine = highlightRow(serverLine, w)
 	}
@@ -2093,6 +2184,9 @@ func (m model) renderOutPicker(w, h int) string {
 		if r.out == cur {
 			val += " " + styleGreen.Render("✓")
 		}
+		if ps, ok := m.pings[r.out]; ok {
+			val += " " + formatPing(ps)
+		}
 		// Рабочие ноды: сервер задействован во включённых правилах, пока
 		// профиль запущен — заполненный кружок, как в глобальном списке.
 		if strings.HasPrefix(r.out, "sv:") && m.ppRunning(m.ppOpen.ID) &&
@@ -2108,7 +2202,7 @@ func (m model) renderOutPicker(w, h int) string {
 		}
 		lines = append(lines, line)
 	}
-	return renderBoxForm(w, h, "Аутбаунд правила", lines, "  ↑↓ · Enter — выбрать · Esc")
+	return renderBoxForm(w, h, "Аутбаунд правила", lines, "  ↑↓ · Enter — выбрать · P — пинг · Esc")
 }
 
 // renderPPRuleForm — копия глобальной renderRuleForm, адаптированная под
