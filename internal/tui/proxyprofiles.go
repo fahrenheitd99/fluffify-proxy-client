@@ -949,18 +949,10 @@ func (m model) handlePPRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab", "right":
 		if f.step == typeStep {
 			f.matchType = (f.matchType + 1) % len(ruleFieldTypes)
-		} else if f.step == outStep {
-			if m.ppStepOutbound(f.editIdx, true, true) {
-				return m, nil // открыта модалка выбора сервера
-			}
 		}
 	case "shift+tab", "left":
 		if f.step == typeStep {
 			f.matchType = (f.matchType + len(ruleFieldTypes) - 1) % len(ruleFieldTypes)
-		} else if f.step == outStep {
-			if m.ppStepOutbound(f.editIdx, true, false) {
-				return m, nil
-			}
 		}
 	case "backspace":
 		switch f.step {
@@ -1675,7 +1667,7 @@ func (m model) renderPPRuleForm(w, h int) string {
 	bar := styleAccent.Render("█")
 	f := m.ppRuleForm
 	isNew := f.editIdx < 0
-	typeStep, valueStep, _, _ := f.steps()
+	typeStep, valueStep, outStep, _ := f.steps()
 
 	nameVal := f.name
 	if f.step == 0 {
@@ -1685,6 +1677,7 @@ func (m model) renderPPRuleForm(w, h int) string {
 	if f.step == valueStep {
 		valText += bar
 	}
+	isOutStep := f.step == outStep
 
 	typeNum, valNum, outNum := 2, 3, 4
 	ft := ruleFieldTypes[f.matchType]
@@ -1705,9 +1698,9 @@ func (m model) renderPPRuleForm(w, h int) string {
 	rows = append(rows, renderFormField(fmt.Sprintf("%d. Тип (←/→)", typeNum), "["+ft.label+"]", f.step == typeStep, innerW))
 	rows = append(rows, wrapField(fmt.Sprintf("%d. Значения", valNum), valText, f.step == valueStep, innerW)...)
 	rows = append(rows, clipLine(styleMuted.Render("   пр.: "+ft.hint), innerW))
-	rows = append(rows, renderFormField(fmt.Sprintf("%d. Действие (←/→)", outNum),
-		"["+m.ppOutboundLabel(f.out)+"]", f.step == typeStep+2, innerW))
-	rows = append(rows, clipLine(styleMuted.Render("   Enter — выбрать аутбаунд (direct / block / сервер)"), innerW))
+	rows = append(rows, renderFormField(fmt.Sprintf("%d. Действие", outNum),
+		"[Аутбаунд: "+m.ppOutboundLabel(f.out)+"]", isOutStep, innerW))
+	rows = append(rows, clipLine(styleMuted.Render("   Enter — выбрать аутбаунд (direct, block, серверы, подписки)"), innerW))
 
 	title := "Новое правило профиля"
 	if !isNew {

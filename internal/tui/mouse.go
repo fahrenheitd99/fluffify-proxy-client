@@ -292,7 +292,19 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		return m, nil
 	}
 
-	// Формы профиля: клики по телу игнорируем.
+	// Формы профиля: клики по телу игнорируем, кроме строки «Действие»
+	// в форме правила — она открывает модалку аутбаунда.
+	if m.ppOpen != nil && m.ppRuleForm.active && !m.ppOutPicker.active {
+		if btn == tea.MouseButtonLeft {
+			screen := strings.Split(m.renderPPRuleForm(m.width, bodyH), "\n")
+			if relY >= 0 && relY < len(screen) && strings.Contains(screen[relY], "Действие") {
+				_, _, outStep, _ := m.ppRuleForm.steps()
+				m.ppRuleForm.step = outStep
+				m.ppOpenOutPicker(m.ppRuleForm.editIdx, true)
+			}
+		}
+		return m, nil
+	}
 	if m.ppForm.active || (m.ppOpen != nil && m.ppInForm()) {
 		return m, nil
 	}
