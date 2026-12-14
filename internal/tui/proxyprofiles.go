@@ -277,17 +277,25 @@ func (m *model) ppOpenOutPicker(ruleIdx int, fromForm bool) {
 	}
 }
 
-// ppApplyOutbound — применить выбор модалки.
-func (m *model) ppApplyOutbound(out string) {
+// ppApplyOutbound — применить выбор модалки. Если профиль запущен —
+// переподключение, чтобы новый аутбаунд попал в конфиг сразу.
+func (m *model) ppApplyOutbound(out string) tea.Cmd {
+	defer func() { m.ppOutPicker = ppOutPickerState{} }()
 	if m.ppOutPicker.fromForm {
 		m.ppRuleForm.out = out
-	} else if m.ppOpen != nil && m.ppOutPicker.ruleIdx >= 0 && m.ppOutPicker.ruleIdx < len(m.ppOpen.Rules) {
+		return nil
+	}
+	if m.ppOpen != nil && m.ppOutPicker.ruleIdx >= 0 && m.ppOutPicker.ruleIdx < len(m.ppOpen.Rules) {
 		m.ppOpen.Rules[m.ppOutPicker.ruleIdx].Outbound = out
 		m.ppSave()
 		m.notice = "Действие: " + m.ppOutboundLabel(out)
 		m.noticeErr = nil
+		if m.ppRunning(m.ppOpen.ID) {
+			_, cmd := m.beginConnectProxy(*m.ppOpen, "Переподключение профиля…")
+			return cmd
+		}
 	}
-	m.ppOutPicker = ppOutPickerState{}
+	return nil
 }
 
 // handlePPOutPickerKey — клавиатура модалки аутбаунда.
@@ -328,7 +336,7 @@ func (m model) handlePPOutPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCollapsed[r.gid] = !m.ppCollapsed[r.gid]
 			return m, nil
 		}
-		m.ppApplyOutbound(r.out)
+		return m, m.ppApplyOutbound(r.out)
 	}
 	return m, nil
 }
@@ -729,6 +737,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.ppSave()
 				m.notice = "Правило: " + onOffLabel(pp.Rules[line.sub].Enabled)
 				m.noticeErr = nil
+				if m.ppRunning(pp.ID) {
+					return m.beginConnectProxy(*pp, "Переподключение профиля…")
+				}
 				return m, nil
 			}
 			fwd := key == "right" || key == "l"
@@ -751,6 +762,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppSyncScroll()
 			m.notice = "Поднято: " + pp.Rules[line.sub-1].Name
 			m.noticeErr = nil
+			if m.ppRunning(pp.ID) {
+				return m.beginConnectProxy(*pp, "Переподключение профиля…")
+			}
 		}
 	case "shift+down", "ctrl+down", "J":
 		if line.kind == ppPtRule && line.sub < len(pp.Rules)-1 {
@@ -760,6 +774,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppSyncScroll()
 			m.notice = "Опущено: " + pp.Rules[line.sub+1].Name
 			m.noticeErr = nil
+			if m.ppRunning(pp.ID) {
+				return m.beginConnectProxy(*pp, "Переподключение профиля…")
+			}
 		}
 	case "a":
 		if line.kind == ppPtRule || m.ppSection == ppSecRules {
@@ -786,6 +803,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.ppCursor = maxInt(0, len(flat)-2)
 			}
 			m.ppSyncScroll()
+			if m.ppRunning(pp.ID) {
+				return m.beginConnectProxy(*pp, "Переподключение профиля…")
+			}
 		}
 	}
 	return m, nil
@@ -1131,6 +1151,9 @@ func (m model) ppCommitRuleForm() (tea.Model, tea.Cmd) {
 		m.ppCursor = len(m.ppFlat()) - 1
 		m.notice = fmt.Sprintf("Импортировано %d правил", len(rules))
 		m.noticeErr = nil
+		if m.ppRunning(pp.ID) {
+			return m.beginConnectProxy(*pp, "Переподключение профиля…")
+		}
 		return m, nil
 	}
 
@@ -1208,6 +1231,10 @@ func (m model) ppCommitRuleForm() (tea.Model, tea.Cmd) {
 	m.ppSave()
 	m.ppRuleForm = ppRuleFormState{}
 	m.ppCursor = len(m.ppFlat()) - 1
+	// Изменённые правила должны попасть в работающий конфиг сразу.
+	if m.ppRunning(pp.ID) {
+		return m.beginConnectProxy(*pp, "Переподключение профиля…")
+	}
 	return m, nil
 }
 

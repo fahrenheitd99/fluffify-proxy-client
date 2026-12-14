@@ -413,8 +413,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = "Подписки профиля обновлены"
 			m.noticeErr = nil
 		}
+		// Синк меняет только подписки и серверы: правила, выбранный сервер
+		// и настройки оставляем ТЕКУЩИЕ — копия, снятая на старте синка,
+		// устарела, и полная перезапись затирала выбор юзера.
 		if m.ppOpen != nil && m.ppOpen.ID == msg.pp.ID {
-			*m.ppOpen = msg.pp
+			m.ppOpen.Servers = msg.pp.Servers
+			m.ppOpen.Subscriptions = msg.pp.Subscriptions
 		} else {
 			pp := msg.pp
 			m.ppOpen = &pp
