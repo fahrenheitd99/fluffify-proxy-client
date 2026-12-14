@@ -202,9 +202,9 @@ func (m model) ppOutboundLabel(out string) string {
 		if name := m.ppOutName(out); name != "" {
 			return "SRV · " + name
 		}
-		return "SRV"
+		return "SRV · сервер не найден, перезадай"
 	default:
-		return "PROXY"
+		return "основной сервер профиля"
 	}
 }
 
@@ -380,10 +380,17 @@ func (m *model) ppStepOutbound(ruleIdx int, fromForm bool, forward bool) bool {
 }
 
 // ppBadge — бейдж действия в списке правил: DIR/BLK/PRX как в глобальном
-// роутинге, SRV — для ссылок на серверы профиля.
-func ppBadge(out string) string {
+// роутинге, SRV — для ссылок на серверы профиля; осиротевшая ссылка
+// (сервер удалён) помечается ⚠ — правило нужно перезадать.
+func ppBadge(out string, pp *config.ProxyProfile) string {
 	if strings.HasPrefix(out, "sv:") {
-		return styleAccent.Render("SRV")
+		id := strings.TrimPrefix(out, "sv:")
+		for i := range pp.Servers {
+			if pp.Servers[i].ID == id {
+				return styleAccent.Render("SRV")
+			}
+		}
+		return styleYellow.Render("SRV·⚠")
 	}
 	return formatOutboundBadge(out)
 }
@@ -1648,7 +1655,7 @@ func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	if r.Enabled {
 		chk = styleGreen.Render("[x] ")
 	}
-	badge := ppBadge(r.Outbound)
+	badge := ppBadge(r.Outbound, m.ppOpen)
 	summary := summarizeRule(r)
 
 	leftW := termWidth(prefix) + termWidth(chk) + termWidth(badge) + 1

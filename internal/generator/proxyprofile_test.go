@@ -119,3 +119,82 @@ func TestBuildForProxyProfileEmpty(t *testing.T) {
 		t.Fatalf("ожидали ошибку пустого профиля")
 	}
 }
+
+// Raw-сервер в профильном генераторе: провайдерский routing/dns вычищаются,
+// его первичный аутбаунд переименовывается в тег rule-N, URI-серверы
+// добавляются отдельными аутбаундами, работают правила юзера.
+func TestBuildProfileConfigRawServer(t *testing.T) {
+	raw := `{
+	  "dns": {"servers": ["8.8.8.8"], "tag": "dns-in"},
+	  "inbounds": [{"tag": "socks", "protocol": "socks", "listen": "1.2.3.4", "port": 1}],
+	  "meta": {"serverDescription": "Нидерланды"},
+	  "outbounds": [
+	    {"protocol": "vless", "tag": "proxy", "settings": {"vnext": [{"address": "nl.example.com", "port": 443}]}},
+	    {"protocol": "freedom", "tag": "direct-out"},
+	    {"protocol": "blackhole", "tag": "block-out"}
+	  ],
+	  "routing": {"rules": [{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}]}
+	}`
+	pp := &config.ProxyProfile{
+		ID: "pp9", Name: "Raw", SelectedServerID: "r1",
+		Servers: []config.Profile{
+			{ID: "r1", Name: "Провайдер", Type: config.ProfileTypeRaw, RawJSON: []byte(raw)},
+			{ID: "u1", Name: "Своя", Type: config.ProfileTypeURI,
+				URI: "vless://u@h:1?type=tcp&security=tls#own"},
+		},
+		Rules: []config.RoutingRule{
+			{ID: "1", Name: "2ip", Enabled: true, Domains: []string{"2ip.io"}, Outbound: "sv:u1"},
+		},
+	}
+	res, err := BuildProfileConfig(proxyTestStore(), pp)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	var doc map[string]any
+	if json.Unmarshal(res.Config, &doc) != nil {
+		t.Fatalf("json")
+	}
+	// Провайдерский routing не должен просочиться.
+	rt, _ := doc["routing"].(map[string]any)
+	rules, _ := rt["rules"].([]any)
+	for _, item := range rules {
+		r, _ := item.(map[string]any)
+		dom, _ := r["domain"].([]any)
+		if len(dom) == 0 {
+			continue
+		}
+		if d, _ := dom[0].(string); d == "2ip.io" {
+			if tg, _ := r["outboundTag"].(string); tg != "rule-2" {
+				t.Fatalf("правило 2ip.io должно вести на rule-2, получили %q", tg)
+			}
+		}
+	}
+	if len(rules) != 1 {
+		t.Fatalf("ровно одно правило юзера, есть %d", len(rules))
+	}
+	// Провайдерские dns/meta не должны просочиться.
+	if _, ok := doc["dns"]; ok {
+		t.Fatalf("провайдерский dns не должен присутствовать")
+	}
+	if _, ok := doc["meta"]; ok {
+		t.Fatalf("провайдерский meta не должен присутствовать")
+	}
+	// Аутбаунды: первичный raw → rule-1 (дефолт, первым), URI → rule-2,
+	// родные direct-out/block-out сохраняются.
+	obs, _ := doc["outbounds"].([]any)
+	tags := map[string]bool{}
+	for _, item := range obs {
+		m, _ := item.(map[string]any)
+		tg, _ := m["tag"].(string)
+		tags[tg] = true
+	}
+	for _, want := range []string{"rule-1", "rule-2", "direct", "block", "direct-out", "block-out"} {
+		if !tags[want] {
+			t.Fatalf("нет аутбаунда %s: %v", want, tags)
+		}
+	}
+	first, _ := obs[0].(map[string]any)
+	if tg, _ := first["tag"].(string); tg != "rule-1" {
+		t.Fatalf("дефолт — raw-сервер rule-1, получили %v", tg)
+	}
+}
