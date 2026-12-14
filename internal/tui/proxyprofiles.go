@@ -62,7 +62,7 @@ type ppRuleFormState struct {
 	name      string
 	matchType int
 	value     string
-	outbound  int // индекс в ppOutboundList()
+	out       string // аутбаунд: direct / block / sv:<id> (proxy — только из импорта)
 	jsonRules string
 	// jsonPasted — поле JSON заполнено вставкой: показываем заглушку.
 	jsonPasted  bool
@@ -150,42 +150,217 @@ func (m model) ppInForm() bool {
 	if m.ppOpen == nil {
 		return false
 	}
-	return m.ppRuleForm.active || m.ppSubForm.active || m.ppNodeForm.active
+	return m.ppOutPicker.active || m.ppRuleForm.active || m.ppSubForm.active || m.ppNodeForm.active
 }
 
-// ppOutboundList — действия правила профиля: глобальная тройка плюс
-// собственные серверы профиля как отдельные аутбаунды (sv:<id>).
-func (m model) ppOutboundList() []string {
-	out := []string{"direct", "proxy", "block"}
-	if m.ppOpen != nil {
-		for _, s := range m.ppOpen.Servers {
-			out = append(out, "sv:"+s.ID)
+// ppSlotOf — слот действия в цикле ←/→: 0=direct, 1=block, 2=сервер
+// (выбор через модальное окно аутбаунда). Абстрактного «proxy» в цикле
+// нет: вместо него выбирается конкретный сервер профиля.
+func ppSlotOf(out string) int {
+	switch {
+	case strings.HasPrefix(out, "sv:"):
+		return 2
+	case out == "block":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// ppOutName — имя сервера по ссылке sv:<id> ("" если не найден).
+func (m model) ppOutName(out string) string {
+	if !strings.HasPrefix(out, "sv:") || m.ppOpen == nil {
+		return ""
+	}
+	id := strings.TrimPrefix(out, "sv:")
+	for _, s := range m.ppOpen.Servers {
+		if s.ID == id {
+			return uiutil.Display(s.Name)
 		}
 	}
-	return out
+	return ""
 }
 
-// ppOutboundIdx — индекс аутбаунда в списке действий (не найден → proxy).
-func (m model) ppOutboundIdx(out string) int {
-	for i, o := range m.ppOutboundList() {
-		if o == out {
-			return i
+// ppOutboundLabel — метка действия для формы и notices.
+func (m model) ppOutboundLabel(out string) string {
+	switch {
+	case out == "direct":
+		return "DIRECT"
+	case out == "block":
+		return "BLOCK"
+	case strings.HasPrefix(out, "sv:"):
+		if name := m.ppOutName(out); name != "" {
+			return "SRV · " + name
 		}
-	}
-	return 1
-}
-
-// ppOutboundLabel — короткая метка действия для формы.
-func (m model) ppOutboundLabel(idx int) string {
-	list := m.ppOutboundList()
-	if idx < 0 || idx >= len(list) {
+		return "SRV"
+	default:
 		return "PROXY"
 	}
-	out := list[idx]
-	if strings.HasPrefix(out, "sv:") {
-		return "SRV"
+}
+
+// ppOutPickerState — модальное окно выбора аутбаунда правила: direct,
+// block и собственные серверы профиля.
+type ppOutPickerState struct {
+	active   bool
+	fromForm bool // выбор идёт из формы правила (а не из списка)
+	ruleIdx  int  // индекс правила в ppOpen.Rules (из списка)
+	cursor   int
+}
+
+// ppPickerRows — строки модалки: direct, block, затем серверы профиля
+// по группам.
+func (m model) ppPickerRows() []ppPickerRow {
+	rows := []ppPickerRow{
+		{out: "direct", label: "DIRECT"},
+		{out: "block", label: "BLOCK"},
 	}
-	return strings.ToUpper(out)
+	pp := m.ppOpen
+	if pp == nil {
+		return rows
+	}
+	var locals []int
+	for i := range pp.Servers {
+		if pp.Servers[i].SubID == "" {
+			locals = append(locals, i)
+		}
+	}
+	if len(locals) > 0 {
+		rows = append(rows, ppPickerRow{isHeader: true,
+			label: fmt.Sprintf("Свои серверы (%d)", len(locals))})
+		for _, idx := range locals {
+			rows = append(rows, ppPickerRow{out: "sv:" + pp.Servers[idx].ID,
+				label: uiutil.Display(pp.Servers[idx].Name)})
+		}
+	}
+	for si := range pp.Subscriptions {
+		sub := &pp.Subscriptions[si]
+		var indices []int
+		for i := range pp.Servers {
+			if pp.Servers[i].SubID == sub.ID {
+				indices = append(indices, i)
+			}
+		}
+		if len(indices) == 0 {
+			continue
+		}
+		rows = append(rows, ppPickerRow{isHeader: true,
+			label: fmt.Sprintf("%s (%d)", uiutil.Display(sub.Name), len(indices))})
+		for _, idx := range indices {
+			rows = append(rows, ppPickerRow{out: "sv:" + pp.Servers[idx].ID,
+				label: uiutil.Display(pp.Servers[idx].Name)})
+		}
+	}
+	return rows
+}
+
+type ppPickerRow struct {
+	out      string
+	isHeader bool
+	label    string
+}
+
+// ppPickerOut — текущее значение аутбаунда, подсвечиваемое в модалке.
+func (m model) ppPickerOut() string {
+	if m.ppOutPicker.fromForm {
+		return m.ppRuleForm.out
+	}
+	if m.ppOpen != nil && m.ppOutPicker.ruleIdx >= 0 && m.ppOutPicker.ruleIdx < len(m.ppOpen.Rules) {
+		return m.ppOpen.Rules[m.ppOutPicker.ruleIdx].Outbound
+	}
+	return ""
+}
+
+// ppOpenOutPicker — открыть модалку на текущем выборе.
+func (m *model) ppOpenOutPicker(ruleIdx int, fromForm bool) {
+	m.ppOutPicker = ppOutPickerState{active: true, fromForm: fromForm, ruleIdx: ruleIdx}
+	cur := m.ppPickerOut()
+	rows := m.ppPickerRows()
+	for i, r := range rows {
+		if !r.isHeader && r.out == cur {
+			m.ppOutPicker.cursor = i
+			break
+		}
+	}
+}
+
+// ppApplyOutbound — применить выбор модалки.
+func (m *model) ppApplyOutbound(out string) {
+	if m.ppOutPicker.fromForm {
+		m.ppRuleForm.out = out
+	} else if m.ppOpen != nil && m.ppOutPicker.ruleIdx >= 0 && m.ppOutPicker.ruleIdx < len(m.ppOpen.Rules) {
+		m.ppOpen.Rules[m.ppOutPicker.ruleIdx].Outbound = out
+		m.ppSave()
+		m.notice = "Действие: " + m.ppOutboundLabel(out)
+		m.noticeErr = nil
+	}
+	m.ppOutPicker = ppOutPickerState{}
+}
+
+// handlePPOutPickerKey — клавиатура модалки аутбаунда.
+func (m model) handlePPOutPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.ppOutPicker = ppOutPickerState{}
+		return m, nil
+	case "up", "k":
+		if m.ppOutPicker.cursor > 0 {
+			m.ppOutPicker.cursor--
+		}
+	case "down", "j":
+		rows := m.ppPickerRows()
+		if m.ppOutPicker.cursor < len(rows)-1 {
+			m.ppOutPicker.cursor++
+		}
+	case "enter":
+		rows := m.ppPickerRows()
+		if m.ppOutPicker.cursor < 0 || m.ppOutPicker.cursor >= len(rows) {
+			return m, nil
+		}
+		r := rows[m.ppOutPicker.cursor]
+		if r.isHeader {
+			return m, nil
+		}
+		m.ppApplyOutbound(r.out)
+	}
+	return m, nil
+}
+
+// ppStepOutbound — шаг цикла действия ←/→ по слотам direct / block /
+// сервер. Возвращает true, если нужен выбор сервера (открывается модалка).
+// Абстрактный proxy в цикле отсутствует: слот «сервер» открывает окно
+// выбора конкретного аутбаунда.
+func (m *model) ppStepOutbound(ruleIdx int, fromForm bool, forward bool) bool {
+	var cur string
+	if fromForm {
+		cur = m.ppRuleForm.out
+	} else if m.ppOpen != nil && ruleIdx >= 0 && ruleIdx < len(m.ppOpen.Rules) {
+		cur = m.ppOpen.Rules[ruleIdx].Outbound
+	}
+	_ = ruleIdx
+	slot := ppSlotOf(cur)
+	next := (slot + 1) % 3
+	if !forward {
+		next = (slot + 2) % 3
+	}
+	if next < 2 {
+		out := "direct"
+		if next == 1 {
+			out = "block"
+		}
+		if fromForm {
+			m.ppRuleForm.out = out
+			m.notice = "Действие: " + m.ppOutboundLabel(out)
+			m.noticeErr = nil
+		} else if ruleIdx >= 0 {
+			m.ppOpen.Rules[ruleIdx].Outbound = out
+			m.ppSave()
+			m.notice = "Действие: " + m.ppOutboundLabel(out)
+			m.noticeErr = nil
+		}
+		return false
+	}
+	m.ppOpenOutPicker(ruleIdx, fromForm)
+	return true
 }
 
 // ppBadge — бейдж действия в списке правил: DIR/BLK/PRX как в глобальном
@@ -272,6 +447,9 @@ func (m model) handleProfilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handlePPFormKey(msg)
 	}
 	if m.ppOpen != nil {
+		if m.ppOutPicker.active {
+			return m.handlePPOutPickerKey(msg)
+		}
 		if m.ppRuleForm.active {
 			return m.handlePPRuleFormKey(msg)
 		}
@@ -432,21 +610,17 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.noticeErr = nil
 				return m, nil
 			}
-			list := m.ppOutboundList()
-			pp.Rules[line.sub].Outbound = cycleString(list, pp.Rules[line.sub].Outbound,
-				key == "left" || key == "h")
-			m.ppSave()
-			m.notice = "Действие: " + m.ppOutboundLabel(m.ppOutboundIdx(pp.Rules[line.sub].Outbound))
-			m.noticeErr = nil
+			fwd := key == "right" || key == "l"
+			if m.ppStepOutbound(line.sub, false, fwd) {
+				return m, nil // открыта модалка выбора сервера
+			}
 		}
 		return m, nil
 	case "o":
 		if line.kind == ppPtRule {
-			list := m.ppOutboundList()
-			pp.Rules[line.sub].Outbound = cycleString(list, pp.Rules[line.sub].Outbound, false)
-			m.ppSave()
-			m.notice = "Действие: " + m.ppOutboundLabel(m.ppOutboundIdx(pp.Rules[line.sub].Outbound))
-			m.noticeErr = nil
+			if m.ppStepOutbound(line.sub, false, true) {
+				return m, nil
+			}
 		}
 	case "shift+up", "ctrl+up", "K":
 		if line.kind == ppPtRule && line.sub > 0 {
@@ -466,7 +640,7 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if line.kind == ppPtRule {
-			m.ppRuleForm = ppRuleFormState{active: true}
+			m.ppRuleForm = ppRuleFormState{active: true, out: "direct"}
 		} else {
 			m.ppSubForm = ppSubFormState{active: true}
 		}
@@ -765,19 +939,28 @@ func (m model) handlePPRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppRuleForm = f
 			return m, nil
 		}
+		// Enter на шаге «Действие» — модалка выбора аутбаунда (direct /
+		// block / конкретный сервер), как при выборе действия в списке.
+		if f.step == outStep {
+			m.ppOpenOutPicker(f.editIdx, true)
+			return m, nil
+		}
 		return m.ppCommitRuleForm()
 	case "tab", "right":
 		if f.step == typeStep {
 			f.matchType = (f.matchType + 1) % len(ruleFieldTypes)
 		} else if f.step == outStep {
-			f.outbound = (f.outbound + 1) % len(m.ppOutboundList())
+			if m.ppStepOutbound(f.editIdx, true, true) {
+				return m, nil // открыта модалка выбора сервера
+			}
 		}
 	case "shift+tab", "left":
 		if f.step == typeStep {
 			f.matchType = (f.matchType + len(ruleFieldTypes) - 1) % len(ruleFieldTypes)
 		} else if f.step == outStep {
-			n := len(m.ppOutboundList())
-			f.outbound = (f.outbound + n - 1) % n
+			if m.ppStepOutbound(f.editIdx, true, false) {
+				return m, nil
+			}
 		}
 	case "backspace":
 		switch f.step {
@@ -863,7 +1046,7 @@ func (m model) ppCommitRuleForm() (tea.Model, tea.Cmd) {
 		ID:       config.NewID(),
 		Name:     name,
 		Enabled:  true,
-		Outbound: m.ppOutboundList()[f.outbound],
+		Outbound: f.out,
 	}
 	if isEdit {
 		rule.ID = pp.Rules[f.editIdx].ID
@@ -922,10 +1105,10 @@ func (m model) ppCommitRuleForm() (tea.Model, tea.Cmd) {
 // ruleFormFromExisting).
 func (m model) ppRuleFromExisting(idx int, r config.RoutingRule) ppRuleFormState {
 	f := ppRuleFormState{
-		active:   true,
-		editIdx:  idx,
-		name:     r.Name,
-		outbound: m.ppOutboundIdx(r.Outbound),
+		active:  true,
+		editIdx: idx,
+		name:    r.Name,
+		out:     r.Outbound,
 	}
 	switch {
 	case len(r.Domains) > 0:
@@ -1127,6 +1310,9 @@ func (m model) renderProfiles(w, h int) string {
 		return m.renderPPForm(w, h)
 	}
 	if m.ppOpen != nil {
+		if m.ppOutPicker.active {
+			return m.renderOutPicker(w, h)
+		}
 		if m.ppRuleForm.active {
 			return m.renderPPRuleForm(w, h)
 		}
@@ -1449,6 +1635,39 @@ func (m model) renderPPNodeForm(w, h int) string {
 	return renderBoxForm(w, h, "Сервер в профиль", rows, "  Enter — добавить · Esc")
 }
 
+// renderOutPicker — модалка выбора аутбаунда правила: direct / block /
+// серверы профиля по группам. Позиционная сетка для мыши считается так же,
+// как в renderBoxForm: верх рамки, заголовок, строки, низ.
+func (m model) renderOutPicker(w, h int) string {
+	rows := m.ppPickerRows()
+	cur := m.ppPickerOut()
+	lines := make([]string, 0, len(rows)+1)
+	for i, r := range rows {
+		if r.isHeader {
+			lines = append(lines, styleMuted.Render("  "+r.label))
+			continue
+		}
+		sel := i == m.ppOutPicker.cursor
+		prefix := "  "
+		if sel {
+			prefix = styleAccent.Render("▸ ")
+		}
+		val := r.label
+		if r.out == cur && !r.isHeader {
+			val += " " + styleGreen.Render("✓")
+		}
+		if sel {
+			val = styleCursorRow.Render(val)
+		}
+		line := clipLine(prefix+val, w)
+		if sel {
+			line = highlightRow(line, w)
+		}
+		lines = append(lines, line)
+	}
+	return renderBoxForm(w, h, "Аутбаунд правила", lines, "  ↑↓ · Enter — выбрать · Esc")
+}
+
 // renderPPRuleForm — копия глобальной renderRuleForm, адаптированная под
 // профиль: действие циклит и собственные серверы профиля.
 func (m model) renderPPRuleForm(w, h int) string {
@@ -1486,7 +1705,9 @@ func (m model) renderPPRuleForm(w, h int) string {
 	rows = append(rows, renderFormField(fmt.Sprintf("%d. Тип (←/→)", typeNum), "["+ft.label+"]", f.step == typeStep, innerW))
 	rows = append(rows, wrapField(fmt.Sprintf("%d. Значения", valNum), valText, f.step == valueStep, innerW)...)
 	rows = append(rows, clipLine(styleMuted.Render("   пр.: "+ft.hint), innerW))
-	rows = append(rows, renderFormField(fmt.Sprintf("%d. Действие (←/→)", outNum), "["+m.ppOutboundLabel(f.outbound)+"]", f.step == typeStep+2, innerW))
+	rows = append(rows, renderFormField(fmt.Sprintf("%d. Действие (←/→)", outNum),
+		"["+m.ppOutboundLabel(f.out)+"]", f.step == typeStep+2, innerW))
+	rows = append(rows, clipLine(styleMuted.Render("   Enter — выбрать аутбаунд (direct / block / сервер)"), innerW))
 
 	title := "Новое правило профиля"
 	if !isNew {

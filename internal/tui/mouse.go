@@ -266,6 +266,32 @@ func (m model) handleMouseServers(relY int, btn tea.MouseButton, isDouble bool) 
 }
 
 func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {
+	// Модалка выбора аутбаунда: позиционная сетка поверх формы правила.
+	if m.ppOpen != nil && m.ppOutPicker.active {
+		rows := m.ppPickerRows()
+		if len(rows) == 0 {
+			return m, nil
+		}
+		// renderBoxForm: [0] верх рамки, [1] заголовок, [2..] строки, [N+2] низ.
+		total := len(rows) + 3
+		top := (bodyH - total) / 2
+		if top < 1 {
+			top = 1
+		}
+		idx := relY - top - 2
+		if idx < 0 || idx >= len(rows) {
+			return m, nil
+		}
+		if rows[idx].isHeader {
+			return m, nil
+		}
+		m.ppOutPicker.cursor = idx
+		if isDouble && btn == tea.MouseButtonLeft {
+			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		return m, nil
+	}
+
 	// Формы профиля: клики по телу игнорируем.
 	if m.ppForm.active || (m.ppOpen != nil && m.ppInForm()) {
 		return m, nil
