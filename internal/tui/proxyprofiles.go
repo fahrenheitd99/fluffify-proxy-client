@@ -1708,6 +1708,44 @@ func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	return row
 }
 
+// ppHighlightBoxRow — выделение строки-заголовка бокса: заливка только
+// внутренности бокса, рамки по краям остаются в цвете рамки — как у строк
+// «Параметров профиля».
+func ppHighlightBoxRow(ln string, innerW int) string {
+	runes := []rune(ln)
+	var ends []int // rune-индексы рамок '│' (вне escape-последовательностей)
+	inEsc := false
+	for i, c := range runes {
+		switch {
+		case c == 0x1b:
+			inEsc = true
+		case inEsc:
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				inEsc = false
+			}
+		case c == 0x2502 && !inEsc:
+			ends = append(ends, i)
+		}
+	}
+	if len(ends) != 2 {
+		return ln // структура не распознана — не рискуем
+	}
+	l, r := ends[0], ends[1]
+	// Код правой рамки: последний escape перед правой рамкой.
+	lastEsc := r
+	for j := r - 1; j > l; j-- {
+		if runes[j] == 0x1b {
+			lastEsc = j
+			break
+		}
+	}
+	bAt := func(ri int) int { return len(string(runes[:ri])) }
+	innerStart := bAt(l) + 3 // '│' — 3 байта
+	innerEnd := bAt(lastEsc)
+	inner := highlightRow(ln[innerStart:innerEnd], innerW)
+	return ln[:innerStart] + inner + ln[innerEnd:]
+}
+
 // ppRulePreviewLine — серая строка правила в превью обзора: из меню
 // профиля правила не редактируются, полный редактор — в секции «Правила».
 func (m model) ppRulePreviewLine(w int, r config.RoutingRule) string {
@@ -1772,7 +1810,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 			if i == 1 {
 				pt = entryIdx // строка-вход: сам заголовок бокса
 				if cur == entryIdx {
-					ln = highlightRow(ln, w)
+					ln = ppHighlightBoxRow(ln, innerW)
 				}
 			}
 			body = append(body, ppRLine{line: clipLine(ln, w), point: pt, sec: sec})

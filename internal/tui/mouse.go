@@ -434,11 +434,11 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Клик по стрелке (первые колонки) — свернуть/развернуть группу;
-		// клик по заголовку подписки — обновить её; «Ноды» — сворачивание.
+		// Клик по заголовку подписки — обновить её (заголовок статичен,
+		// сворачивание — только Space / в модалке). «Ноды» — сворачивание.
 		if btn == tea.MouseButtonLeft {
 			gid := flat[row.point].gid
-			if x <= 5 || gid == "local" {
+			if gid == "local" {
 				m.ppCollapsed[gid] = !m.ppCollapsed[gid]
 				m.ppSyncScroll()
 				return m, nil
