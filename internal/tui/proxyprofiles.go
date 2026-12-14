@@ -767,16 +767,11 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCursor = m.ppFirstItemIdx()
 			m.ppScroll = 0
 		case ppPtGroupHdr:
-			if line.gid == "local" {
-				// У локальных нод нет подписки — только сворачивание.
-				m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
-				m.ppSyncScroll()
-				return m, nil
-			}
-			// Заголовок подписки: Enter — обновить её.
-			m.notice = "Обновляю подписку…"
-			m.noticeErr = nil
-			return m, m.syncOneSubCmd(line.gid)
+			// Enter на заголовке группы — развернуть её список
+			// (свернуть — одинарный клик, Space, правый клик).
+			m.ppCollapsed[line.gid] = false
+			m.ppSyncScroll()
+			return m, nil
 		case ppPtPrevSub:
 			// Имя подписки в превью бокса «Сервера»: Enter — обновить её.
 			m.notice = "Обновляю подписку…"
