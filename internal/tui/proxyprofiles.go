@@ -446,14 +446,17 @@ func (m model) ppGroups() []ppGroup {
 	return groups
 }
 
-// ppFlatServers — пункты секции «Сервера»: статичные заголовки групп
-// (разделители) + все серверы. Сворачивания в профиле нет.
+// ppFlatServers — пункты секции «Сервера»: заголовки групп + серверы
+// (свёрнутые группы пропускаются).
 func (m model) ppFlatServers() []ppLine {
 	pp := m.ppOpen
 	flat := make([]ppLine, 0, len(pp.Servers)+len(m.ppGroups()))
 	for _, g := range m.ppGroups() {
 		flat = append(flat, ppLine{kind: ppPtGroupHdr, gid: g.gid,
 			title: g.title, info: g.info, sub: len(g.indices)})
+		if m.ppCollapsed[g.gid] {
+			continue
+		}
 		for _, idx := range g.indices {
 			flat = append(flat, ppLine{kind: ppPtServer, sub: idx})
 		}
@@ -675,7 +678,8 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCursor = 0
 			m.ppScroll = 0
 		case ppPtGroupHdr:
-			// Заголовок группы — статичный разделитель.
+			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
+			m.ppSyncScroll()
 		case ppPtServer:
 			pp.SelectedServerID = pp.Servers[line.sub].ID
 			m.ppSave()
@@ -689,7 +693,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case " ", "left", "right", "h", "l":
-		if line.kind == ppPtGroupHdr {
+		if line.kind == ppPtGroupHdr && key == " " {
+			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
+			m.ppSyncScroll()
 			return m, nil
 		}
 		if line.kind == ppPtRule {
@@ -1640,6 +1646,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 		if len(pp.Servers) == 0 {
 			return []string{styleMuted.Render("   Серверов нет.")}
 		}
+		// В превью — только заголовки подписок; серверы — в секции.
 		var out []string
 		for _, g := range m.ppGroups() {
 			flatIdx := -1
@@ -1650,20 +1657,6 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 				}
 			}
 			out = append(out, m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), flatIdx, cur, false))
-			if !m.ppCollapsed[g.gid] {
-				for _, idx := range g.indices {
-					srvFlat := -1
-					if !m.ppCollapsed[g.gid] {
-						for j, ln := range flat {
-							if ln.kind == ppPtServer && ln.sub == idx {
-								srvFlat = j
-								break
-							}
-						}
-					}
-					out = append(out, m.ppServerLine(w, idx, srvFlat, cur))
-				}
-			}
 		}
 		return out
 	})
