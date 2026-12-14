@@ -382,6 +382,17 @@ func ppBadge(out string) string {
 
 // --- Сквозной список пунктов открытого профиля ---
 
+// ppOverviewEntryIdx — позиция строки-входа секции в обзорном списке
+// (для возврата курсора при выходе из секции).
+func (m model) ppOverviewEntryIdx(sec int) int {
+	for i, ln := range m.ppFlatParams() {
+		if ln.kind == ppPtSec && ln.sub == sec {
+			return i
+		}
+	}
+	return 0
+}
+
 func (m model) ppFlat() []ppLine {
 	pp := m.ppOpen
 	if pp == nil {
@@ -610,8 +621,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Пустая секция: навигации нет, работают esc/добавление/старт.
 		switch key {
 		case "esc", "backspace":
+			sec := m.ppSection
 			m.ppSection = ppSecOverview
-			m.ppCursor = 0
+			m.ppCursor = m.ppOverviewEntryIdx(sec)
 			m.ppScroll = 0
 		case "a":
 			if m.ppSection == ppSecRules {
@@ -636,9 +648,10 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key {
 	case "esc", "backspace":
 		if m.ppSection != ppSecOverview {
-			// Из секции — назад в обзор профиля.
+			// Из секции — назад в обзор профиля; курсор на строке-входе секции.
+			sec := m.ppSection
 			m.ppSection = ppSecOverview
-			m.ppCursor = 0
+			m.ppCursor = m.ppOverviewEntryIdx(sec)
 			m.ppScroll = 0
 			return m, nil
 		}
@@ -1692,7 +1705,7 @@ func (m model) ppServersLayout(w, h int, flat []ppLine, cur int) (head []string,
 		switch ln.kind {
 		case ppPtGroupHdr:
 			body = append(body, ppRLine{
-				line:  m.ppGroupHeaderLine(w, ln.gid, ln.title, ln.info, ln.sub, gi, cur, false),
+				line:  m.ppGroupHeaderLine(w, ln.gid, ln.title, ln.info, ln.sub, gi, cur, true),
 				point: gi, sec: ppSecServers,
 			})
 		case ppPtServer:

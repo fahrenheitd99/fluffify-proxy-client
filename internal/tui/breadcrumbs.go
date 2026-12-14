@@ -87,8 +87,9 @@ func (m model) breadcrumbs() []breadcrumb {
 			}(),
 			action: func(m *model) {
 				m.closeAllForms()
+				sec := m.ppSection
 				m.ppSection = ppSecOverview
-				m.ppCursor = 0
+				m.ppCursor = m.ppOverviewEntryIdx(sec)
 				m.ppScroll = 0
 			},
 		})
