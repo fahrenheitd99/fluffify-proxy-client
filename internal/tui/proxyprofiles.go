@@ -1487,8 +1487,15 @@ func syncProxyProfileSubs(pp *config.ProxyProfile, onlyGID string) error {
 		now := time.Now()
 		servers := make([]config.Profile, 0, len(res.Items))
 		for _, it := range res.Items {
+			// Детерминированный ключ сервера: URI, а для raw-узлов без URI —
+			// содержимое конфига. Иначе все raw-серверы подписки получают
+			// одинаковый ID и их невозможно различить в правилах/модалке.
+			idKey := it.URI
+			if idKey == "" {
+				idKey = "raw:" + string(it.RawJSON)
+			}
 			servers = append(servers, config.Profile{
-				ID:       config.SubServerID(sub.ID, it.URI),
+				ID:       config.SubServerID(sub.ID, idKey),
 				Name:     it.Name,
 				Type:     it.Type,
 				Protocol: it.Protocol,
@@ -1510,6 +1517,7 @@ func replaceProxySubServers(pp *config.ProxyProfile, subID string, incoming []co
 	// тот же сервер, сохраняем его ID, чтобы выбор основного (кружок) и
 	// правила ("sv:<id>") переживали обновление подписки.
 	oldID := make(map[string]string)
+	idCount := make(map[string]int)
 	for _, s := range pp.Servers {
 		if s.SubID != subID {
 			continue
@@ -1519,6 +1527,7 @@ func replaceProxySubServers(pp *config.ProxyProfile, subID string, incoming []co
 			key = "raw:" + string(s.RawJSON)
 		}
 		oldID[key] = s.ID
+		idCount[s.ID]++
 	}
 	kept := make([]config.Profile, 0, len(pp.Servers)+len(incoming))
 	for _, s := range pp.Servers {
@@ -1531,7 +1540,10 @@ func replaceProxySubServers(pp *config.ProxyProfile, subID string, incoming []co
 		if key == "" {
 			key = "raw:" + string(it.RawJSON)
 		}
-		if id, ok := oldID[key]; ok {
+		// ID наследуем только от уникального старого сервера: если старых
+		// серверов с этим ID несколько (битые ID прошлых версий) — выдаём
+		// новые, иначе ссылки на серверы останутся неразличимыми.
+		if id, ok := oldID[key]; ok && idCount[id] == 1 {
 			it.ID = id
 		}
 		kept = append(kept, it)
