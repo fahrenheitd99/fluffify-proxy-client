@@ -176,6 +176,7 @@ type model struct {
 	ppOffset     int
 	ppScroll     int             // окно прокрутки тела открытого профиля
 	ppCollapsed  map[string]bool // свёрнутые группы серверов профиля
+	ppPrevColl   map[int]bool    // свёрнутые превью боксов в обзоре профиля (ppSec*)
 	ppForm       ppFormState
 	ppSubForm    ppSubFormState
 	ppNodeForm   ppNodeFormState
@@ -240,6 +241,7 @@ func Run(socketPath string) error {
 		height:           34,
 		collapsed:        make(map[string]bool),
 		ppCollapsed:      make(map[string]bool),
+		ppPrevColl:       make(map[int]bool),
 		pings:            make(map[string]pingState),
 		autostartEnabled: autostart.Enabled(),
 		autostartMode:    autostart.Mode(),
@@ -255,7 +257,7 @@ func Run(socketPath string) error {
 	}
 	m.clampTreeScroll()
 
-	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseAllMotion())
 	_, err = prog.Run()
 	return err
 }

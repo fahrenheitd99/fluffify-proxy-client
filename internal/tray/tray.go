@@ -281,10 +281,9 @@ func onReady(socketPath string) {
 	mPP := systray.AddMenuItem("Профили прокси", "Включить/выключить изолированный профиль")
 	selectPPCh := make(chan string, 4)
 	type ppItem struct {
-		item      *systray.MenuItem
-		ppID      string // "" — заголовок группы, клики не обрабатываются
-		baseTitle string
-		mark      string
+		item    *systray.MenuItem
+		ppID    string // "" — заголовок группы, клики не обрабатываются
+		checked bool   // текущее состояние чекбокса (чтобы не мигать тикам)
 	}
 	var (
 		ppItems []ppItem
@@ -307,9 +306,8 @@ func onReady(socketPath string) {
 		}
 		ppItems = nil
 		for _, pp := range pps {
-			title := uiutil.Display(pp.Name)
-			item := mPP.AddSubMenuItem(title, "")
-			ppItems = append(ppItems, ppItem{item: item, ppID: pp.ID, baseTitle: title})
+			item := mPP.AddSubMenuItemCheckbox(uiutil.Display(pp.Name), "", false)
+			ppItems = append(ppItems, ppItem{item: item, ppID: pp.ID})
 			go func(id string, ch <-chan struct{}) {
 				for range ch {
 					selectPPCh <- id
@@ -536,13 +534,15 @@ func onReady(socketPath string) {
 				}
 				for i := range ppItems {
 					it := &ppItems[i]
-					mark := ""
-					if it.ppID == ppRunningID {
-						mark = "✓ "
-					}
-					if mark != it.mark {
-						it.item.SetTitle(mark + it.baseTitle)
-						it.mark = mark
+					// Включённый профиль — стандартный чекбокс пункта меню.
+					want := it.ppID == ppRunningID
+					if want != it.checked {
+						it.checked = want
+						if want {
+							it.item.Check()
+						} else {
+							it.item.Uncheck()
+						}
 					}
 				}
 			}

@@ -216,6 +216,7 @@ type ppOutPickerState struct {
 	ruleIdx  int  // индекс правила в ppOpen.Rules (из списка)
 	cursor   int
 	scroll   int // окно прокрутки (модалка может не влезать)
+	hover    int // строка под курсором мыши (подсветка заголовков групп; -1)
 }
 
 // ppPickerRows — строки модалки: direct, block, затем серверы профиля
@@ -262,7 +263,7 @@ func (m model) ppPickerOut() string {
 
 // ppOpenOutPicker — открыть модалку на текущем выборе.
 func (m *model) ppOpenOutPicker(ruleIdx int, fromForm bool) {
-	m.ppOutPicker = ppOutPickerState{active: true, fromForm: fromForm, ruleIdx: ruleIdx}
+	m.ppOutPicker = ppOutPickerState{active: true, fromForm: fromForm, ruleIdx: ruleIdx, hover: -1}
 	cur := m.ppPickerOut()
 	rows := m.ppPickerRows()
 	for i, r := range rows {
@@ -735,8 +736,16 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCursor = m.ppFirstItemIdx()
 			m.ppScroll = 0
 		case ppPtGroupHdr:
-			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
-			m.ppSyncScroll()
+			if line.gid == "local" {
+				// У локальных нод нет подписки — только сворачивание.
+				m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
+				m.ppSyncScroll()
+				return m, nil
+			}
+			// Заголовок подписки: Enter — обновить её.
+			m.notice = "Обновляю подписку…"
+			m.noticeErr = nil
+			return m, m.syncOneSubCmd(line.gid)
 		case ppPtServer:
 			// Сервер — просто аутбаунд: направление задаётся правилами.
 			// Ручного выбора «основного» в профиле нет и кружок руками
@@ -749,6 +758,11 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if line.kind == ppPtGroupHdr && key == " " {
 			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
 			m.ppSyncScroll()
+			return m, nil
+		}
+		if line.kind == ppPtSec && key == " " {
+			// Space на заголовке бокса обзора — свернуть/развернуть превью.
+			m.ppPrevColl[line.sub] = !m.ppPrevColl[line.sub]
 			return m, nil
 		}
 		if line.kind == ppPtRule {
@@ -1387,15 +1401,30 @@ func (m model) connectProxyCmd(pp config.ProxyProfile) tea.Cmd {
 func (m model) syncProxySubsCmd() tea.Cmd {
 	pp := *m.ppOpen
 	return func() tea.Msg {
-		err := syncProxyProfileSubs(&pp)
+		err := syncProxyProfileSubs(&pp, "")
 		return proxySubsDone{err: err, pp: pp}
 	}
 }
 
-func syncProxyProfileSubs(pp *config.ProxyProfile) error {
+// syncOneSubCmd — обновление одной подписки профиля (Enter или клик по её
+// заголовку в списке серверов).
+func (m model) syncOneSubCmd(gid string) tea.Cmd {
+	pp := *m.ppOpen
+	return func() tea.Msg {
+		err := syncProxyProfileSubs(&pp, gid)
+		return proxySubsDone{err: err, pp: pp}
+	}
+}
+
+// syncProxyProfileSubs — обновить подписки профиля; onlyGID — только
+// подписку с этим ID (пустая строка — все).
+func syncProxyProfileSubs(pp *config.ProxyProfile, onlyGID string) error {
 	var firstErr error
 	for i := range pp.Subscriptions {
 		sub := &pp.Subscriptions[i]
+		if onlyGID != "" && sub.ID != onlyGID {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		res, err := parser.FetchSubscription(ctx, sub.URL, parser.FetchOptions{
 			UserAgent:   pp.UserAgent,
@@ -1679,6 +1708,17 @@ func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	return row
 }
 
+// ppRulePreviewLine — серая строка правила в превью обзора: из меню
+// профиля правила не редактируются, полный редактор — в секции «Правила».
+func (m model) ppRulePreviewLine(w int, r config.RoutingRule) string {
+	chk := "[ ] "
+	if r.Enabled {
+		chk = "[x] "
+	}
+	label := uiutil.Display(r.Name) + " · " + m.ppOutboundLabel(r.Outbound)
+	return styleMuted.Render(clipLine("   "+chk+label, w))
+}
+
 // ppScrollWindow — окно прокрутки: ppScroll, зажатый в границы тела.
 // Подгонку к курсору делает ppSyncScroll при движении курсора.
 func ppScrollWindow(bodyLen, avail, scroll int) int {
@@ -1711,7 +1751,9 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 	}
 	head = strings.Split(renderBox("Параметры профиля", paramRows, w), "\n")
 
-	// Боксы «Сервера (N)» и «Правила (N)»: строка-вход + превью.
+	// Боксы «Сервера (N)» и «Правила (N)»: кликабельный заголовок — вход
+	// в секцию; список под ним — только заголовки подписок (серверы) /
+	// серые строки (правила — редактируются только в секции).
 	pushBox := func(title string, sec int, preview func() []string) {
 		entryIdx := -1
 		for i, ln := range flat {
@@ -1720,18 +1762,32 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 				break
 			}
 		}
-		rows := append([]string{renderSettingRow(title, "", cur == entryIdx, innerW)}, preview()...)
+		var rows []string
+		if !m.ppPrevColl[sec] {
+			rows = preview()
+		}
 		lines := strings.Split(renderBox(title, rows, w), "\n")
 		for i, ln := range lines {
 			pt := -1
 			if i == 1 {
-				pt = entryIdx // строка-вход
+				pt = entryIdx // строка-вход: сам заголовок бокса
+				if cur == entryIdx {
+					ln = highlightRow(ln, w)
+				}
 			}
 			body = append(body, ppRLine{line: clipLine(ln, w), point: pt, sec: sec})
 		}
 	}
 
-	pushBox(fmt.Sprintf("Сервера (%d)", len(pp.Servers)), ppSecServers, func() []string {
+	// Стрелка в заголовке бокса: ▾ — превью развёрнуто, ▸ — свёрнуто.
+	arrowOf := func(sec int) string {
+		if m.ppPrevColl[sec] {
+			return " ▸"
+		}
+		return " ▾"
+	}
+
+	pushBox(fmt.Sprintf("Сервера (%d)%s", len(pp.Servers), arrowOf(ppSecServers)), ppSecServers, func() []string {
 		if len(pp.Servers) == 0 {
 			return []string{styleMuted.Render("   Серверов нет.")}
 		}
@@ -1743,13 +1799,14 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 		return out
 	})
 
-	pushBox(fmt.Sprintf("Правила (%d)", len(pp.Rules)), ppSecRules, func() []string {
+	pushBox(fmt.Sprintf("Правила (%d)%s", len(pp.Rules), arrowOf(ppSecRules)), ppSecRules, func() []string {
 		if len(pp.Rules) == 0 {
 			return []string{styleMuted.Render("   Правил нет.")}
 		}
+		// Серые строки: из меню профиля правила не редактируются.
 		var out []string
-		for i, r := range pp.Rules {
-			out = append(out, m.ppRuleLine(w, i, -1, r))
+		for _, r := range pp.Rules {
+			out = append(out, m.ppRulePreviewLine(w, r))
 		}
 		return out
 	})
@@ -1937,8 +1994,13 @@ func (m model) renderOutPicker(w, h int) string {
 	for i := scroll; i < end; i++ {
 		r := rows[i]
 		if r.isHeader {
+			// Hover мышью — выделение с полоской, как у курсорных строк.
+			f, c := -1, -1
+			if i == m.ppOutPicker.hover {
+				f, c = 0, 0
+			}
 			// Цветной заголовок группы — как в списках по всему приложению.
-			lines = append(lines, clipLine(m.ppGroupHeaderLine(innerW, r.gid, r.title, r.info, r.count, -1, -1, true), innerW))
+			lines = append(lines, clipLine(m.ppGroupHeaderLine(innerW, r.gid, r.title, r.info, r.count, f, c, true), innerW))
 			continue
 		}
 		sel := i == m.ppOutPicker.cursor
@@ -1949,6 +2011,12 @@ func (m model) renderOutPicker(w, h int) string {
 		val := r.label
 		if r.out == cur {
 			val += " " + styleGreen.Render("✓")
+		}
+		// Рабочие ноды: сервер задействован во включённых правилах, пока
+		// профиль запущен — заполненный кружок, как в глобальном списке.
+		if strings.HasPrefix(r.out, "sv:") && m.ppRunning(m.ppOpen.ID) &&
+			m.ppServerInRules(m.ppOpen, strings.TrimPrefix(r.out, "sv:")) {
+			val = styleAccent.Render("● ") + val
 		}
 		if sel {
 			val = styleCursorRow.Render(val)

@@ -20,15 +20,25 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// Колёсико мыши (в формах не скроллим)
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
-		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() || m.ppInForm() {
+		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() ||
+			m.ppRuleForm.active || m.ppSubForm.active || m.ppNodeForm.active {
 			return m, nil
 		}
 		return m.handleMouseWheel(-1)
 	case tea.MouseButtonWheelDown:
-		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() || m.ppInForm() {
+		if m.subForm.active || m.inSettingsForm() || m.inRoutingForm() ||
+			m.ppRuleForm.active || m.ppSubForm.active || m.ppNodeForm.active {
 			return m, nil
 		}
 		return m.handleMouseWheel(1)
+	}
+
+	// Наведение мыши: подсветка заголовков подписок в модалке аутбаунда.
+	if msg.Action == tea.MouseActionMotion {
+		if m.ppOpen != nil && m.ppOutPicker.active {
+			return m.ppPickerHover(msg.Y)
+		}
+		return m, nil
 	}
 
 	if msg.Action != tea.MouseActionPress {
@@ -313,6 +323,7 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 			// Клик по заголовку группы — свернуть/развернуть подписку.
 			if btn == tea.MouseButtonLeft {
 				m.ppCollapsed[rows[globalIdx].gid] = !m.ppCollapsed[rows[globalIdx].gid]
+				m.ppOutPicker.hover = -1
 			}
 			return m, nil
 		}
@@ -394,19 +405,24 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	row := body[idx]
 
-	// Обзор: клик по строке-входу выделяет её, двойной — открывает секцию.
-	// Клик по превью/рамке бокса ничего не делает — не мешает докрутке.
+	// Обзор: клик по заголовку бокса — вход в секцию; правый клик —
+	// свернуть/развернуть превью. Клик по превью/рамке бокса ничего не делает.
 	if m.ppSection == ppSecOverview {
 		if row.sec == ppSecServers || row.sec == ppSecRules {
-			if btn != tea.MouseButtonLeft || row.point < 0 {
+			if row.point < 0 {
 				return m, nil
 			}
-			m.ppCursor = row.point
-			if isDouble {
-				m.ppSection = row.sec
-				m.ppCursor = m.ppFirstItemIdx()
-				m.ppScroll = 0
+			if btn == tea.MouseButtonRight {
+				m.ppPrevColl[row.sec] = !m.ppPrevColl[row.sec]
+				return m, nil
 			}
+			if btn != tea.MouseButtonLeft {
+				return m, nil
+			}
+			// Клик по заголовку бокса — сразу внутрь секции.
+			m.ppSection = row.sec
+			m.ppCursor = m.ppFirstItemIdx()
+			m.ppScroll = 0
 			return m, nil
 		}
 		return m, nil
@@ -418,11 +434,18 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Клик по заголовку группы — свернуть/развернуть подписку,
-		// сам заголовок выделением не трогаем.
+		// Клик по стрелке (первые колонки) — свернуть/развернуть группу;
+		// клик по заголовку подписки — обновить её; «Ноды» — сворачивание.
 		if btn == tea.MouseButtonLeft {
-			m.ppCollapsed[flat[row.point].gid] = !m.ppCollapsed[flat[row.point].gid]
-			m.ppSyncScroll()
+			gid := flat[row.point].gid
+			if x <= 5 || gid == "local" {
+				m.ppCollapsed[gid] = !m.ppCollapsed[gid]
+				m.ppSyncScroll()
+				return m, nil
+			}
+			m.notice = "Обновляю подписку…"
+			m.noticeErr = nil
+			return m, m.syncOneSubCmd(gid)
 		}
 		return m, nil
 	}
@@ -433,6 +456,33 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	if isDouble && btn == tea.MouseButtonLeft {
 		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	}
+	return m, nil
+}
+
+// ppPickerHover — наведение мыши в модалке аутбаунда: подсветка заголовков
+// подписок той же полоской, что у курсорных строк.
+func (m model) ppPickerHover(absY int) (tea.Model, tea.Cmd) {
+	rows := m.ppPickerRows()
+	maxVis := m.ppPickerMaxVisible(maxInt(10, m.listHeight()))
+	scroll := clampInt(m.ppOutPicker.scroll, 0, maxInt(0, len(rows)-maxVis))
+	visible := maxInt(0, maxVis-(len(rows)-scroll))
+	if visible > maxVis {
+		visible = maxVis
+	}
+	// renderBoxForm: [0] верх рамки, [1] заголовок, [2..] строки, [N+2] низ.
+	total := visible + 3
+	top := (m.listHeight() - total) / 2
+	if top < 1 {
+		top = 1
+	}
+	idx := absY - top - 2
+	hover := -1
+	if idx >= 0 && idx < visible {
+		if g := scroll + idx; rows[g].isHeader {
+			hover = g
+		}
+	}
+	m.ppOutPicker.hover = hover
 	return m, nil
 }
 
