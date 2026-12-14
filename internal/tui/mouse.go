@@ -405,24 +405,28 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	row := body[idx]
 
-	// Обзор: клик по заголовку бокса — вход в секцию; правый клик —
-	// свернуть/развернуть превью. Клик по превью/рамке бокса ничего не делает.
+	// Обзор: клик по заголовку бокса — выделить его; двойной — открыть
+	// секцию (клавишами — Enter). Правый клик сворачивает превью — бокс
+	// «Правила» сворачиваем, «Сервера» — всегда развёрнут. Клик по превью
+	// и рамке бокса ничего не делает.
 	if m.ppSection == ppSecOverview {
 		if row.sec == ppSecServers || row.sec == ppSecRules {
 			if row.point < 0 {
 				return m, nil
 			}
-			if btn == tea.MouseButtonRight {
+			if btn == tea.MouseButtonRight && row.sec == ppSecRules {
 				m.ppPrevColl[row.sec] = !m.ppPrevColl[row.sec]
 				return m, nil
 			}
 			if btn != tea.MouseButtonLeft {
 				return m, nil
 			}
-			// Клик по заголовку бокса — сразу внутрь секции.
-			m.ppSection = row.sec
-			m.ppCursor = m.ppFirstItemIdx()
-			m.ppScroll = 0
+			m.ppCursor = row.point // выделение заголовка бокса
+			if isDouble {
+				m.ppSection = row.sec
+				m.ppCursor = m.ppFirstItemIdx()
+				m.ppScroll = 0
+			}
 			return m, nil
 		}
 		return m, nil
@@ -434,9 +438,11 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Клик по заголовку подписки — обновить её (заголовок статичен,
-		// сворачивание — только Space / в модалке). «Ноды» — сворачивание.
+		// Клик по заголовку — выделить его, как все строки; подписка при
+		// этом обновляется (сворачивание — Space и в модалке); «Ноды» —
+		// сворачивание. Сам заголовок НЕ скрывается/не раскрывается.
 		if btn == tea.MouseButtonLeft {
+			m.ppCursor = row.point
 			gid := flat[row.point].gid
 			if gid == "local" {
 				m.ppCollapsed[gid] = !m.ppCollapsed[gid]
@@ -448,6 +454,10 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 			return m, m.syncOneSubCmd(gid)
 		}
 		return m, nil
+	}
+	// Серверы и правила: клик — выделение строки.
+	if btn == tea.MouseButtonLeft {
+		m.ppCursor = row.point
 	}
 	if m.ppSection == ppSecServers && row.point >= 0 &&
 		m.ppFlat()[row.point].kind == ppPtServer && btn == tea.MouseButtonLeft && x <= 4 {

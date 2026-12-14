@@ -760,8 +760,9 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppSyncScroll()
 			return m, nil
 		}
-		if line.kind == ppPtSec && key == " " {
-			// Space на заголовке бокса обзора — свернуть/развернуть превью.
+		if line.kind == ppPtSec && key == " " && line.sub == ppSecRules {
+			// Space на заголовке бокса «Правила» — свернуть/развернуть превью
+			// (бокс «Сервера» несворачиваем).
 			m.ppPrevColl[line.sub] = !m.ppPrevColl[line.sub]
 			return m, nil
 		}
@@ -1801,7 +1802,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 			}
 		}
 		var rows []string
-		if !m.ppPrevColl[sec] {
+		if sec != ppSecServers || !m.ppPrevColl[sec] {
 			rows = preview()
 		}
 		lines := strings.Split(renderBox(title, rows, w), "\n")
@@ -1818,7 +1819,11 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 	}
 
 	// Стрелка в заголовке бокса: ▾ — превью развёрнуто, ▸ — свёрнуто.
+	// Бокс «Сервера» несворачиваем — стрелки у него нет.
 	arrowOf := func(sec int) string {
+		if sec == ppSecServers {
+			return ""
+		}
 		if m.ppPrevColl[sec] {
 			return " ▸"
 		}
