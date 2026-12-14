@@ -459,9 +459,11 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		}
 		if btn == tea.MouseButtonLeft {
 			m.ppCursor = row.point
+			// Клик: обновить подписку И свернуть/развернуть её список,
+			// чтобы видеть другие группы.
+			m.ppCollapsed[gid] = !m.ppCollapsed[gid]
+			m.ppSyncScroll()
 			if gid == "local" {
-				m.ppCollapsed[gid] = !m.ppCollapsed[gid]
-				m.ppSyncScroll()
 				return m, nil
 			}
 			m.notice = "Обновляю подписку…"
