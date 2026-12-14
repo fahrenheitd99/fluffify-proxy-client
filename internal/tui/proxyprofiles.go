@@ -1403,13 +1403,37 @@ func syncProxyProfileSubs(pp *config.ProxyProfile) error {
 }
 
 func replaceProxySubServers(pp *config.ProxyProfile, subID string, incoming []config.Profile) {
-	kept := pp.Servers[:0]
+	// Серверы этой подписки, уже лежащие в профиле: узел с тем же URI —
+	// тот же сервер, сохраняем его ID, чтобы выбор основного (кружок) и
+	// правила ("sv:<id>") переживали обновление подписки.
+	oldID := make(map[string]string)
+	for _, s := range pp.Servers {
+		if s.SubID != subID {
+			continue
+		}
+		key := s.URI
+		if key == "" {
+			key = "raw:" + string(s.RawJSON)
+		}
+		oldID[key] = s.ID
+	}
+	kept := make([]config.Profile, 0, len(pp.Servers)+len(incoming))
 	for _, s := range pp.Servers {
 		if s.SubID != subID {
 			kept = append(kept, s)
 		}
 	}
-	pp.Servers = append(kept, incoming...)
+	for _, it := range incoming {
+		key := it.URI
+		if key == "" {
+			key = "raw:" + string(it.RawJSON)
+		}
+		if id, ok := oldID[key]; ok {
+			it.ID = id
+		}
+		kept = append(kept, it)
+	}
+	pp.Servers = kept
 	// Если выбранный сервер пропал из обновлённой подписки — вернуть
 	// выбор на первый доступный, чтобы кружок основного не «повисал».
 	if pp.SelectedServerID != "" && pp.FindServer(pp.SelectedServerID) == nil {

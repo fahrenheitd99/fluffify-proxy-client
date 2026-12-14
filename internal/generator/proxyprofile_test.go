@@ -59,7 +59,8 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 			}
 		}
 	}
-	if !tags["proxy"] || !tags["direct"] || !tags["block"] || !tags["sv:s2"] {
+	// Сервер s2 — второй в списке: его тег rule-2 (основной s1 — proxy).
+	if !tags["proxy"] || !tags["direct"] || !tags["block"] || !tags["rule-2"] {
 		t.Fatalf("нет ожидаемых аутбаундов: %v", tags)
 	}
 
@@ -69,7 +70,7 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 	}
 	rulesJSON, _ := json.Marshal(rt["rules"])
 	rs := string(rulesJSON)
-	if !strings.Contains(rs, `"outboundTag":"sv:s2"`) {
+	if !strings.Contains(rs, `"outboundTag":"rule-2"`) {
 		t.Fatalf("правило не ссылается на сервер профиля: %s", rs)
 	}
 	if !strings.Contains(rs, `"outboundTag":"block"`) || !strings.Contains(rs, `"outboundTag":"direct"`) {

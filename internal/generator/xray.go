@@ -907,8 +907,9 @@ func buildRoutingRules(rules []config.RoutingRule, proxyTag, directTag, blockTag
 			tag = blockTag
 		default:
 			// Сервер изолированного профиля: правило ссылается на его
-			// собственный outbound-тег напрямую.
-			if strings.HasPrefix(r.Outbound, "sv:") {
+			// собственный outbound-тег напрямую (sv:<id> в raw-JSON,
+			// rule-N в собранном конфиге).
+			if strings.HasPrefix(r.Outbound, "sv:") || strings.HasPrefix(r.Outbound, "rule-") {
 				tag = r.Outbound
 			}
 		}
@@ -1083,27 +1084,44 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 		primary = &pp.Servers[0]
 	}
 
-	// outboundTag правил должен указывать на РЕАЛЬНО существующий аутбаунд:
-	// в конфиге есть "proxy" (основной сервер), "direct", "block" и
-	// "sv:<id>" только у тех URI-серверов, что попали в конфиг. Всё
-	// остальное (основной сервер, raw-узлы, узлы с битым URI, осиротевшие
-	// ID после обновления подписки) падает на "proxy" — иначе соединения
+	// Теги аутбаундов профиля: основной сервер — "proxy" (он же default),
+	// остальные URI-серверы — "rule-N" (N — позиция в списке серверов).
+	// Ссылки правил "sv:<id>" превращаются в тег своего сервера; осиротевшие
+	// (после обновления подписки), raw- и битые узлы падают на "proxy" —
+	// иначе outboundTag ссылался на несуществующий аутбаунд и соединения
 	// обрывались (TLS: PR_END_OF_FILE_ERROR).
-	valid := map[string]bool{"proxy": true, "direct": true, "block": true}
+	tagOf := make(map[string]string, len(pp.Servers))
+	for i := range pp.Servers {
+		tagOf[pp.Servers[i].ID] = "proxy"
+	}
 	for i := range pp.Servers {
 		srv := &pp.Servers[i]
 		if srv.ID == primary.ID || srv.Type == config.ProfileTypeRaw || srv.URI == "" {
 			continue
 		}
 		if _, err := parser.ParseURI(srv.URI); err == nil {
-			valid["sv:"+srv.ID] = true
+			tagOf[srv.ID] = "rule-" + strconv.Itoa(i+1)
 		}
 	}
-	for i := range rp.Rules {
-		if rp.Rules[i].Outbound != "" && !valid[rp.Rules[i].Outbound] {
-			rp.Rules[i].Outbound = "proxy"
+	// Копия правил: rp.Rules не должен делить массив с pp.Rules, иначе
+	// замена тегов портит сохранённый профиль.
+	rules := append([]config.RoutingRule(nil), pp.Rules...)
+	for i := range rules {
+		out := rules[i].Outbound
+		if out == "" || out == "direct" || out == "block" {
+			continue
+		}
+		if strings.HasPrefix(out, "sv:") {
+			if t := tagOf[strings.TrimPrefix(out, "sv:")]; t != "" {
+				rules[i].Outbound = t
+			} else {
+				rules[i].Outbound = "proxy"
+			}
+		} else if !strings.HasPrefix(out, "rule-") {
+			rules[i].Outbound = "proxy"
 		}
 	}
+	rp.Rules = rules
 
 	if primary.Type == config.ProfileTypeRaw {
 		cfg, socksAddr, httpAddr, err := PrepareRawJSON(primary.RawJSON, opts)
@@ -1130,7 +1148,7 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 			continue // битые дополнительные узлы не роняют весь профиль
 		}
 		opts.AliasOutbounds = append(opts.AliasOutbounds,
-			AliasOutbound{Tag: "sv:" + srv.ID, Node: an})
+			AliasOutbound{Tag: tagOf[srv.ID], Node: an})
 	}
 
 	cfg, err := BuildFromNode(node, opts)
