@@ -419,11 +419,7 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	m.ppCursor = row.point
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Клик по заголовку группы — свернуть/развернуть подписку.
-		if btn == tea.MouseButtonLeft {
-			m.ppCollapsed[flat[row.point].gid] = !m.ppCollapsed[flat[row.point].gid]
-			m.ppSyncScroll()
-		}
+		// Заголовок группы в профиле — статичный разделитель, не кликается.
 		return m, nil
 	}
 	if m.ppSection == ppSecServers && row.point >= 0 &&

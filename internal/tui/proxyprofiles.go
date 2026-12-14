@@ -446,17 +446,14 @@ func (m model) ppGroups() []ppGroup {
 	return groups
 }
 
-// ppFlatServers — пункты секции «Сервера»: заголовки групп + серверы
-// (свёрнутые группы пропускаются).
+// ppFlatServers — пункты секции «Сервера»: статичные заголовки групп
+// (разделители) + все серверы. Сворачивания в профиле нет.
 func (m model) ppFlatServers() []ppLine {
 	pp := m.ppOpen
 	flat := make([]ppLine, 0, len(pp.Servers)+len(m.ppGroups()))
 	for _, g := range m.ppGroups() {
 		flat = append(flat, ppLine{kind: ppPtGroupHdr, gid: g.gid,
 			title: g.title, info: g.info, sub: len(g.indices)})
-		if m.ppCollapsed[g.gid] {
-			continue
-		}
 		for _, idx := range g.indices {
 			flat = append(flat, ppLine{kind: ppPtServer, sub: idx})
 		}
@@ -678,8 +675,7 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCursor = 0
 			m.ppScroll = 0
 		case ppPtGroupHdr:
-			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
-			m.ppSyncScroll()
+			// Заголовок группы — статичный разделитель.
 		case ppPtServer:
 			pp.SelectedServerID = pp.Servers[line.sub].ID
 			m.ppSave()
@@ -693,9 +689,7 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case " ", "left", "right", "h", "l":
-		if line.kind == ppPtGroupHdr && key == " " {
-			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
-			m.ppSyncScroll()
+		if line.kind == ppPtGroupHdr {
 			return m, nil
 		}
 		if line.kind == ppPtRule {
@@ -1479,11 +1473,15 @@ func (m model) ppOpenLayout(w, h int) (head []string, body []ppRLine, start, ava
 
 // ppGroupHeaderLine — заголовок группы как в глобальном списке серверов:
 // стрелка сворачивания, имя, разделитель и счётчик справа.
-func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo, count, flatIdx, cur int) string {
-	arrow := " ▾  "
-	if m.ppCollapsed[gid] {
-		arrow = " ▸  "
+func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo, count, flatIdx, cur int, arrow bool) string {
+	ar := "    "
+	if arrow {
+		ar = " ▾  "
+		if m.ppCollapsed[gid] {
+			ar = " ▸  "
+		}
 	}
+	arrow = false
 	prefix := " "
 	if cur == flatIdx {
 		prefix = styleAccent.Render("┃")
@@ -1495,18 +1493,19 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 	}
 	rightRendered := styleMuted.Render(" " + rightMeta + " ")
 
-	leftFixed := termWidth(prefix) + termWidth(arrow)
+	leftFixed := termWidth(prefix) + termWidth(ar)
 	rightW := termWidth(rightRendered)
 	titleMax := maxInt(8, w-leftFixed-rightW-3)
 
 	titleText := clipLine(uiutil.Display(title), titleMax)
+	arrowStyle := styleAccent
 	if cur == flatIdx {
 		titleText = styleCursorRow.Bold(true).Render(titleText)
-		arrow = styleAccent.Bold(true).Render(arrow)
+		arrowStyle = styleAccent.Bold(true)
 	} else {
 		titleText = styleGroupRow.Bold(true).Render(titleText)
-		arrow = styleAccent.Render(arrow)
 	}
+	arrowRendered := arrowStyle.Render(ar)
 
 	fillW := maxInt(1, w-leftFixed-termWidth(titleText)-rightW)
 	var midFill string
@@ -1516,7 +1515,7 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 		midFill = strings.Repeat(" ", fillW)
 	}
 
-	headerLine := clipLine(prefix+arrow+titleText+midFill+rightRendered, w)
+	headerLine := clipLine(prefix+arrowRendered+titleText+midFill+rightRendered, w)
 	if cur == flatIdx {
 		headerLine = highlightRow(headerLine, w)
 	}
@@ -1650,7 +1649,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 					break
 				}
 			}
-			out = append(out, m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), flatIdx, cur))
+			out = append(out, m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), flatIdx, cur, false))
 			if !m.ppCollapsed[g.gid] {
 				for _, idx := range g.indices {
 					srvFlat := -1
@@ -1700,7 +1699,7 @@ func (m model) ppServersLayout(w, h int, flat []ppLine, cur int) (head []string,
 		switch ln.kind {
 		case ppPtGroupHdr:
 			body = append(body, ppRLine{
-				line:  m.ppGroupHeaderLine(w, ln.gid, ln.title, ln.info, ln.sub, gi, cur),
+				line:  m.ppGroupHeaderLine(w, ln.gid, ln.title, ln.info, ln.sub, gi, cur, false),
 				point: gi, sec: ppSecServers,
 			})
 		case ppPtServer:
@@ -1864,7 +1863,7 @@ func (m model) renderOutPicker(w, h int) string {
 		r := rows[i]
 		if r.isHeader {
 			// Цветной заголовок группы — как в списках по всему приложению.
-			lines = append(lines, clipLine(m.ppGroupHeaderLine(innerW, r.gid, r.title, r.info, r.count, -1, -1), innerW))
+			lines = append(lines, clipLine(m.ppGroupHeaderLine(innerW, r.gid, r.title, r.info, r.count, -1, -1, true), innerW))
 			continue
 		}
 		sel := i == m.ppOutPicker.cursor
