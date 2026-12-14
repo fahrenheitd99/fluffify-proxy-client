@@ -1050,7 +1050,7 @@ func applyRoutingToRaw(doc map[string]any, rp *config.RoutingProfile) bool {
 // только как основной аутбаунд.
 func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildResult, error) {
 	opts := OptionsFromStore(store)
-	opts.RoutingEnabled = pp.RoutingEnabled
+	opts.RoutingEnabled = true // правила профиля всегда включены
 	rp := &config.RoutingProfile{
 		ID:             pp.ID,
 		Name:           pp.Name,

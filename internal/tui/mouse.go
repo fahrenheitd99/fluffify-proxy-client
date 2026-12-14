@@ -343,22 +343,17 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		return m, nil
 	}
 
-	// Открытый профиль: шапка — бокс параметров, ниже — сервера и правила.
+	// Открытый профиль: обзор (боксы) или секция «Сервера»/«Правила».
 	head, body, start, avail := m.ppOpenLayout(m.width, bodyH)
 	if relY < len(head) {
-		// Пункт бокса параметров: строки 2..5 — Название/UA/HWID/Правила.
+		// Бокс «Параметры профиля»: строки 2..4 — Название/UA/HWID.
 		point := relY - 2
-		if point < 0 || point > 3 || btn != tea.MouseButtonLeft {
+		if point < 0 || point > 2 || btn != tea.MouseButtonLeft {
 			return m, nil
 		}
 		m.ppCursor = point
-		switch point {
-		case 2, 3: // HWID / Правила — клик переключает
+		if isDouble {
 			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-		case 0, 1: // Название / UA — двойной клик открывает форму
-			if isDouble {
-				return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-			}
 		}
 		return m, nil
 	}
@@ -366,10 +361,35 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	if idx < 0 || idx >= len(body) || avail <= 0 {
 		return m, nil
 	}
-	if body[idx].point < 0 {
+	row := body[idx]
+
+	// Обзор: клик по боксу «Сервера»/«Правила» — вход в секцию.
+	if m.ppSection == ppSecOverview {
+		if row.sec == ppSecServers || row.sec == ppSecRules {
+			if btn != tea.MouseButtonLeft {
+				return m, nil
+			}
+			if row.point >= 0 {
+				m.ppCursor = row.point
+			}
+			if isDouble || row.point < 0 {
+				m.ppSection = row.sec
+				m.ppCursor = 0
+			}
+			return m, nil
+		}
 		return m, nil
 	}
-	m.ppCursor = body[idx].point
+
+	// Секции: клик по кружку сервера — сделать основным.
+	if row.point < 0 {
+		return m, nil
+	}
+	m.ppCursor = row.point
+	if m.ppSection == ppSecServers && row.point >= 0 &&
+		m.ppFlat()[row.point].kind == ppPtServer && btn == tea.MouseButtonLeft && x <= 4 {
+		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	}
 	if isDouble && btn == tea.MouseButtonLeft {
 		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	}

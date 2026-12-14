@@ -170,6 +170,7 @@ type model struct {
 
 	pps         []config.ProxyProfile // кэш изолированных профилей
 	ppOpen      *config.ProxyProfile  // открытый профиль (параметры/сервера/правила)
+	ppSection   int                   // секция открытого профиля (0=обзор, 1=сервера, 2=правила)
 	ppCursor    int
 	ppOffset    int
 	ppForm      ppFormState

@@ -304,7 +304,7 @@ func TestPrepareRawJSONRoutingOffUntouched(t *testing.T) {
 
 	for name, opts := range map[string]Options{
 		"routing off": {Listen: "127.0.0.1", SocksPort: 10808},
-		"mode off": {Listen: "127.0.0.1", SocksPort: 10808, RoutingEnabled: true,
+		"mode off": {Listen: "127.0.0.1", SocksPort: 10808,
 			RoutingProfile: &config.RoutingProfile{RawJSONMode: "off"}},
 	} {
 		patched, _, _, err := PrepareRawJSON(raw, opts)

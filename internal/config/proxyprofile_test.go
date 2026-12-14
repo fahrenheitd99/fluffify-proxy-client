@@ -14,8 +14,7 @@ func TestProxyProfileRoundTrip(t *testing.T) {
 		ID:             "pp-test-1",
 		Name:           "Тест-профиль",
 		UserAgent:      "FluffifyUA/1.0",
-		SendHWID:       true,
-		RoutingEnabled: true,
+		HWID:           "hw-123",
 		Rules: []RoutingRule{{
 			ID:       "r1",
 			Name:     "ru",

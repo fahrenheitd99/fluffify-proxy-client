@@ -27,7 +27,7 @@ func TestBuildForProxyProfileIsolation(t *testing.T) {
 		ID:               "pp1",
 		Name:             "Изолированный",
 		SelectedServerID: "s1",
-		RoutingEnabled:   true,
+
 		Rules: []config.RoutingRule{
 			{ID: "r1", Name: "ru", Enabled: true, Domains: []string{"geosite:ru"}, Outbound: "sv:s2"},
 			{ID: "r2", Name: "ads", Enabled: true, Domains: []string{"geosite:ads"}, Outbound: "block"},

@@ -104,6 +104,8 @@ func (m *model) markFieldPasted() {
 			m.ppForm.namePasted = true
 		case 1:
 			m.ppForm.uaPasted = true
+		case 2:
+			m.ppForm.hwidPasted = true
 		}
 	case m.ppOpen != nil && m.ppSubForm.active:
 		if m.ppSubForm.step == 0 {
@@ -131,6 +133,7 @@ func (m *model) clearFieldPasted() {
 	m.settingsForm.valuePasted = false
 	m.ppForm.namePasted = false
 	m.ppForm.uaPasted = false
+	m.ppForm.hwidPasted = false
 	m.ppSubForm.urlPasted = false
 	m.ppNodeForm.pasted = false
 	m.ppRuleForm.valuePasted = false

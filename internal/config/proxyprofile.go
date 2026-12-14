@@ -19,18 +19,18 @@ import (
 type ProxyProfile struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// UserAgent и HWID — собственные идентификаторы профиля: используется
-	// в подписках этого профиля и НЕ берётся из глобальных настроек.
+	// UserAgent и HWID — собственные идентификаторы профиля: используются
+	// в подписках этого профиля и НЕ берутся из глобальных настроек.
+	// Пустой HWID — отправка отключена.
 	UserAgent string `json:"user_agent,omitempty"`
-	SendHWID  bool   `json:"send_hwid"`
+	HWID      string `json:"hwid,omitempty"`
 
 	// SelectedServerID — основной аутбаунд профиля (как выбранный сервер
 	// в глобальном списке): трафик без совпадений с правилами идёт в него.
 	SelectedServerID string `json:"selected_server_id,omitempty"`
 
-	// Правила профиля (вкладка «Правила»): собственный набор — структура
-	// как у глобального роутинга, но полностью изолированная.
-	RoutingEnabled bool          `json:"routing_enabled"`
+	// Правила профиля: собственный набор — структура как у глобального
+	// роутинга, но полностью изолированная. Правила всегда включены.
 	DomainStrategy string        `json:"domain_strategy,omitempty"`
 	Rules          []RoutingRule `json:"rules"`
 
