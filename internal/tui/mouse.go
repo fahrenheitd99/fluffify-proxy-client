@@ -448,9 +448,8 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 	}
 	m.ppSyncScroll()
 	if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtGroupHdr {
-		// Клик по заголовку — выделить его, как все строки. Одинарный клик:
-		// свернуть список (видны другие группы) и обновить подписку;
-		// двойной — развернуть. Space и правый клик — свернуть/развернуть.
+		// Клик по заголовку — выделить его, как все строки. Двойной клик —
+		// свернуть/развернуть список группы (как Space, Enter, правый клик).
 		gid := flat[row.point].gid
 		if btn == tea.MouseButtonRight {
 			m.ppCollapsed[gid] = !m.ppCollapsed[gid]
@@ -460,20 +459,10 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		if btn == tea.MouseButtonLeft {
 			m.ppCursor = row.point
 			if isDouble {
-				// Двойной клик — развернуть список группы.
-				m.ppCollapsed[gid] = false
+				m.ppCollapsed[gid] = !m.ppCollapsed[gid]
 				m.ppSyncScroll()
-				return m, nil
 			}
-			// Одинарный клик: свернуть список и обновить подписку.
-			m.ppCollapsed[gid] = true
-			m.ppSyncScroll()
-			if gid == "local" {
-				return m, nil
-			}
-			m.notice = "Обновляю подписку…"
-			m.noticeErr = nil
-			return m, m.syncOneSubCmd(gid)
+			return m, nil
 		}
 		return m, nil
 	}

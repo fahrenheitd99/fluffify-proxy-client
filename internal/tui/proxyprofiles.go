@@ -767,9 +767,8 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ppCursor = m.ppFirstItemIdx()
 			m.ppScroll = 0
 		case ppPtGroupHdr:
-			// Enter на заголовке группы — развернуть её список
-			// (свернуть — одинарный клик, Space, правый клик).
-			m.ppCollapsed[line.gid] = false
+			// Enter на заголовке группы — свернуть/развернуть её список.
+			m.ppCollapsed[line.gid] = !m.ppCollapsed[line.gid]
 			m.ppSyncScroll()
 			return m, nil
 		case ppPtPrevSub:
