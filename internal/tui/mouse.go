@@ -209,7 +209,7 @@ func (m model) handleMouseWheel(dir int) (tea.Model, tea.Cmd) {
 		if len(m.pps) == 0 {
 			return m, nil
 		}
-		m.ppCursor = clampInt(m.ppCursor+dir, 0, len(m.pps)-1)
+		m.ppListCursor = clampInt(m.ppListCursor+dir, 0, len(m.pps)-1)
 
 	case tabSettings:
 		switch m.routingView {
@@ -348,8 +348,8 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		}
 		avail := maxInt(1, bodyH/2)
 		start := 0
-		if m.ppCursor >= avail {
-			start = m.ppCursor - avail + 1
+		if m.ppListCursor >= avail {
+			start = m.ppListCursor - avail + 1
 		}
 		if start > maxInt(0, len(m.pps)-avail) {
 			start = maxInt(0, len(m.pps)-avail)
@@ -358,7 +358,7 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		if rowIdx < 0 || rowIdx >= len(m.pps) {
 			return m, nil
 		}
-		m.ppCursor = rowIdx
+		m.ppListCursor = rowIdx
 		if isDouble && btn == tea.MouseButtonLeft {
 			// Двойной клик открывает профиль, не включая его.
 			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})

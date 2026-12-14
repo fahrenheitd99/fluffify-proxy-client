@@ -547,22 +547,22 @@ func (m model) handleProfilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "up", "k":
-		if m.ppCursor > 0 {
-			m.ppCursor--
+		if m.ppListCursor > 0 {
+			m.ppListCursor--
 		} else if len(m.pps) > 0 {
-			m.ppCursor = len(m.pps) - 1
+			m.ppListCursor = len(m.pps) - 1
 		}
 	case "down", "j":
-		if m.ppCursor < len(m.pps)-1 {
-			m.ppCursor++
+		if m.ppListCursor < len(m.pps)-1 {
+			m.ppListCursor++
 		} else {
-			m.ppCursor = 0
+			m.ppListCursor = 0
 		}
 	case "a":
 		m.ppForm = ppFormState{active: true}
 	case "enter", "e":
-		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
-			pp := m.pps[m.ppCursor]
+		if m.ppListCursor >= 0 && m.ppListCursor < len(m.pps) {
+			pp := m.pps[m.ppListCursor]
 			m.ppOpen = &pp
 			m.ppCursor = 0
 			m.ppSection = ppSecOverview
@@ -571,16 +571,16 @@ func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
 			m.noticeErr = nil
 		}
 	case "ctrl+enter":
-		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
-			pp := m.pps[m.ppCursor]
+		if m.ppListCursor >= 0 && m.ppListCursor < len(m.pps) {
+			pp := m.pps[m.ppListCursor]
 			if m.ppRunning(pp.ID) {
 				return m.beginDisconnect()
 			}
 			return m.beginConnectProxy(pp, "Подключение профиля…")
 		}
 	case "d":
-		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
-			pp := m.pps[m.ppCursor]
+		if m.ppListCursor >= 0 && m.ppListCursor < len(m.pps) {
+			pp := m.pps[m.ppListCursor]
 			if m.ppRunning(pp.ID) {
 				return m.beginDisconnect()
 			}
@@ -589,8 +589,8 @@ func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.refreshPPs()
-			if m.ppCursor >= len(m.pps) {
-				m.ppCursor = maxInt(0, len(m.pps)-1)
+			if m.ppListCursor >= len(m.pps) {
+				m.ppListCursor = maxInt(0, len(m.pps)-1)
 			}
 			m.notice = "Профиль удалён"
 			m.noticeErr = nil
@@ -1436,8 +1436,8 @@ func (m model) renderPPList(w, h int) string {
 	// чисто — та же формула используется в mouse-кликах.
 	avail := maxInt(1, h/2)
 	start := 0
-	if m.ppCursor >= avail {
-		start = m.ppCursor - avail + 1
+	if m.ppListCursor >= avail {
+		start = m.ppListCursor - avail + 1
 	}
 	if start > maxInt(0, len(m.pps)-avail) {
 		start = maxInt(0, len(m.pps)-avail)
@@ -1450,7 +1450,7 @@ func (m model) renderPPList(w, h int) string {
 	}
 	for pos := start; pos < end; pos++ {
 		pp := m.pps[pos]
-		selected := pos == m.ppCursor
+		selected := pos == m.ppListCursor
 		prefix := "  "
 		name := uiutil.Display(pp.Name)
 		if selected {

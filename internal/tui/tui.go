@@ -168,18 +168,19 @@ type model struct {
 	subForm subFormState // форма добавления глобальной подписки (из «Сервера»)
 	burst   burstState
 
-	pps         []config.ProxyProfile // кэш изолированных профилей
-	ppOpen      *config.ProxyProfile  // открытый профиль (параметры/сервера/правила)
-	ppSection   int                   // секция открытого профиля (0=обзор, 1=сервера, 2=правила)
-	ppCursor    int
-	ppOffset    int
-	ppScroll    int             // окно прокрутки тела открытого профиля
-	ppCollapsed map[string]bool // свёрнутые группы серверов профиля
-	ppForm      ppFormState
-	ppSubForm   ppSubFormState
-	ppNodeForm  ppNodeFormState
-	ppRuleForm  ppRuleFormState
-	ppOutPicker ppOutPickerState // модалка выбора аутбаунда правила
+	pps          []config.ProxyProfile // кэш изолированных профилей
+	ppOpen       *config.ProxyProfile  // открытый профиль (параметры/сервера/правила)
+	ppSection    int                   // секция открытого профиля (0=обзор, 1=сервера, 2=правила)
+	ppCursor     int
+	ppListCursor int
+	ppOffset     int
+	ppScroll     int             // окно прокрутки тела открытого профиля
+	ppCollapsed  map[string]bool // свёрнутые группы серверов профиля
+	ppForm       ppFormState
+	ppSubForm    ppSubFormState
+	ppNodeForm   ppNodeFormState
+	ppRuleForm   ppRuleFormState
+	ppOutPicker  ppOutPickerState // модалка выбора аутбаунда правила
 
 	// Сокет демона и профиль, который ждёт перезапуска демона с правами админа
 	sock           string
