@@ -1752,10 +1752,10 @@ func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	return row
 }
 
-// ppHighlightBoxRow — выделение строки-заголовка бокса: заливка только
-// внутренности бокса, рамки по краям остаются в цвете рамки — как у строк
-// «Параметров профиля».
-func ppHighlightBoxRow(ln string, innerW int) string {
+// ppSelectedBoxRow — выделенный заголовок бокса выглядит как выделенная
+// строка «Параметров»: акцентный «▸», текст курсорным стилем, заливка по
+// внутренности бокса; рамки по краям остаются в цвете рамки.
+func ppSelectedBoxRow(ln string, innerW int, title string) string {
 	runes := []rune(ln)
 	var ends []int // rune-индексы рамок '│' (вне escape-последовательностей)
 	inEsc := false
@@ -1786,8 +1786,8 @@ func ppHighlightBoxRow(ln string, innerW int) string {
 	bAt := func(ri int) int { return len(string(runes[:ri])) }
 	innerStart := bAt(l) + 3 // '│' — 3 байта
 	innerEnd := bAt(lastEsc)
-	inner := highlightRow(ln[innerStart:innerEnd], innerW)
-	return ln[:innerStart] + inner + ln[innerEnd:]
+	inner := styleAccent.Render("▸ ") + styleAccent.Bold(true).Render(clipLine(title, innerW-2))
+	return ln[:innerStart] + highlightRow(inner, innerW) + ln[innerEnd:]
 }
 
 // ppRulePreviewLine — серая строка правила в превью обзора: из меню
@@ -1854,7 +1854,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 			if i == 1 {
 				pt = entryIdx // строка-вход: сам заголовок бокса
 				if cur == entryIdx {
-					ln = ppHighlightBoxRow(ln, innerW)
+					ln = ppSelectedBoxRow(ln, innerW, title)
 				}
 			} else if i >= 2 && i-2 < len(rows) {
 				pt = rows[i-2].point // строки превью — свои пункты
