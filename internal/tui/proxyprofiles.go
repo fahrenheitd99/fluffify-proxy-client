@@ -2074,9 +2074,10 @@ func (m model) renderOutPicker(w, h int) string {
 	for i := scroll; i < end; i++ {
 		r := rows[i]
 		if r.isHeader {
-			// Hover мышью — выделение с полоской, как у курсорных строк.
+			// Hover мышью или курсор на заголовке — выделение с полоской,
+			// как у курсорных строк всех списков.
 			f, c := -1, -1
-			if i == m.ppOutPicker.hover {
+			if i == m.ppOutPicker.hover || i == m.ppOutPicker.cursor {
 				f, c = 0, 0
 			}
 			// Цветной заголовок группы — как в списках по всему приложению.

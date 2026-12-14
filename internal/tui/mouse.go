@@ -475,9 +475,13 @@ func (m model) ppPickerHover(absY int) (tea.Model, tea.Cmd) {
 	rows := m.ppPickerRows()
 	maxVis := m.ppPickerMaxVisible(maxInt(10, m.listHeight()))
 	scroll := clampInt(m.ppOutPicker.scroll, 0, maxInt(0, len(rows)-maxVis))
-	visible := maxInt(0, maxVis-(len(rows)-scroll))
-	if visible > maxVis {
-		visible = maxVis
+	// Строк модалки видно не больше, чем осталось в списке.
+	visible := maxVis
+	if rem := len(rows) - scroll; rem < visible {
+		visible = rem
+	}
+	if visible < 0 {
+		visible = 0
 	}
 	// renderBoxForm: [0] верх рамки, [1] заголовок, [2..] строки, [N+2] низ.
 	total := visible + 3
