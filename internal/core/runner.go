@@ -24,13 +24,13 @@ type Runner struct {
 	// crashed=true — ядро завершилось само (не по нашей Stop()).
 	onExit func(crashed bool)
 
-	mu       sync.Mutex
-	cmd      *exec.Cmd
-	running  bool
+	mu               sync.Mutex
+	cmd              *exec.Cmd
+	running          bool
 	stoppedByRequest bool
-	done     chan struct{}
-	logs     []string
-	logLimit int
+	done             chan struct{}
+	logs             []string
+	logLimit         int
 }
 
 func NewRunner(binPath string, onLog func(line string)) *Runner {

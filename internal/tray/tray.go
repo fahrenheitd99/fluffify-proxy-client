@@ -538,7 +538,7 @@ func onReady(socketPath string) {
 					it := &ppItems[i]
 					mark := ""
 					if it.ppID == ppRunningID {
-						mark = "● "
+						mark = "✓ "
 					}
 					if mark != it.mark {
 						it.item.SetTitle(mark + it.baseTitle)

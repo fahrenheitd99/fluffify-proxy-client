@@ -1083,6 +1083,15 @@ func BuildForProxyProfile(store *config.Store, pp *config.ProxyProfile) (*BuildR
 		primary = &pp.Servers[0]
 	}
 
+	// Основной сервер в конфиге — outbound "proxy", тега "sv:<id>" у него
+	// нет: правила, указывающие на него, иначе ссылались бы на
+	// несуществующий outbound (соединения обрывались).
+	for i := range rp.Rules {
+		if rp.Rules[i].Outbound == "sv:"+primary.ID {
+			rp.Rules[i].Outbound = "proxy"
+		}
+	}
+
 	if primary.Type == config.ProfileTypeRaw {
 		cfg, socksAddr, httpAddr, err := PrepareRawJSON(primary.RawJSON, opts)
 		if err != nil {

@@ -60,17 +60,17 @@ type Daemon struct {
 	runner     *core.Runner
 	xrayBin    string
 
-	mu            sync.Mutex
-	startedAt     time.Time
-	activeProfile string
+	mu              sync.Mutex
+	startedAt       time.Time
+	activeProfile   string
 	activeProfileID string
-	socksAddr     string
-	httpAddr      string
-	mixed         bool
-	proxyAuth     bool
-	mode          string
-	tunName       string
-	elevated      bool
+	socksAddr       string
+	httpAddr        string
+	mixed           bool
+	proxyAuth       bool
+	mode            string
+	tunName         string
+	elevated        bool
 
 	// Dev-режим: логи ядра на info + зеркало в файл. lastConfig —
 	// последний конфиг, присланный клиентом (без dev-патча уровня).
@@ -85,8 +85,8 @@ type Daemon struct {
 	// crashRestarts — времена авто-перезапусков ядра после неожиданной смерти
 	// (не чаще 3 за 10 минут, чтобы не зациклиться на ломающем конфиге).
 	crashRestarts []time.Time
-	stopCh chan struct{}
-	quitCh chan struct{}
+	stopCh        chan struct{}
+	quitCh        chan struct{}
 	// quitOnce защищает от повторного закрытия quitCh.
 	quitOnce sync.Once
 }
@@ -644,10 +644,10 @@ func (d *Daemon) handleDevLog(w http.ResponseWriter, r *http.Request) {
 func (d *Daemon) handleDevStatus(w http.ResponseWriter, _ *http.Request) {
 	d.mu.Lock()
 	snap := ipc.DevStatusResponse{
-		Running:   d.runner.IsRunning(),
-		Profile:   d.activeProfile,
-		Mode:      d.mode,
-		DevLog:    d.devLog,
+		Running: d.runner.IsRunning(),
+		Profile: d.activeProfile,
+		Mode:    d.mode,
+		DevLog:  d.devLog,
 	}
 	if !d.startedAt.IsZero() {
 		snap.StartedAt = d.startedAt.Format(time.RFC3339)

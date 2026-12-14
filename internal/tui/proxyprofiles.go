@@ -1511,7 +1511,7 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 	}
 	arrow = false
 	prefix := " "
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		prefix = styleAccent.Render("┃")
 	}
 
@@ -1527,7 +1527,7 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 
 	titleText := clipLine(uiutil.Display(title), titleMax)
 	arrowStyle := styleAccent
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		titleText = styleCursorRow.Bold(true).Render(titleText)
 		arrowStyle = styleAccent.Bold(true)
 	} else {
@@ -1544,7 +1544,7 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 	}
 
 	headerLine := clipLine(prefix+arrowRendered+titleText+midFill+rightRendered, w)
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		headerLine = highlightRow(headerLine, w)
 	}
 	return headerLine
@@ -1556,7 +1556,7 @@ func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 	pp := m.ppOpen
 	srv := pp.Servers[idx]
 	prefix := "   "
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		prefix = " " + styleAccent.Render("▸ ")
 	}
 
@@ -1567,13 +1567,13 @@ func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 	nameMax := maxInt(8, w-leftFixed-1)
 
 	nameText := clipLine(uiutil.Display(srv.Name), nameMax)
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		nameText = styleCursorRow.Render(nameText)
 	}
 
 	pad := maxInt(0, w-leftFixed-termWidth(nameText))
 	serverLine := clipLine(prefix+dot+protoTag+nameText+strings.Repeat(" ", pad), w)
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		serverLine = highlightRow(serverLine, w)
 	}
 	return serverLine
@@ -1582,7 +1582,7 @@ func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 // ppRuleLine — строка правила в точности как в глобальном профиле роутинга.
 func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	prefix := "  "
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		prefix = styleAccent.Render("▸ ")
 	}
 	chk := styleMuted.Render("[ ] ")
@@ -1600,13 +1600,13 @@ func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	if summary != "" {
 		label = ruleName + " " + styleMuted.Render("("+summary+")")
 	}
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		label = styleCursorRow.Render(clipLine(ruleName+" ("+summary+")", maxText))
 	} else {
 		label = clipLine(label, maxText)
 	}
 	row := clipLine(prefix+chk+badge+" "+label, w)
-	if cur == flatIdx {
+	if cur >= 0 && flatIdx >= 0 && cur == flatIdx {
 		row = highlightRow(row, w)
 	}
 	return row

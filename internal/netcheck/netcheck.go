@@ -18,11 +18,11 @@ import (
 
 // Result — результат одной проверки туннеля.
 type Result struct {
-	TunnelIP   string   `json:"tunnel_ip"`            // внешний IP через маршрут по умолчанию
-	DirectIP   string   `json:"direct_ip"`            // внешний IP через физический интерфейс
-	DirectIface string  `json:"direct_iface,omitempty"`
-	ResolverIP string   `json:"resolver_ip"`          // IP, с которого отвечает DNS
-	Notes      []string `json:"notes,omitempty"`      // предупреждения/ошибки замеров
+	TunnelIP    string   `json:"tunnel_ip"` // внешний IP через маршрут по умолчанию
+	DirectIP    string   `json:"direct_ip"` // внешний IP через физический интерфейс
+	DirectIface string   `json:"direct_iface,omitempty"`
+	ResolverIP  string   `json:"resolver_ip"`     // IP, с которого отвечает DNS
+	Notes       []string `json:"notes,omitempty"` // предупреждения/ошибки замеров
 }
 
 // Check выполняет все замеры. Каждый замер самописывает ошибку в Notes —
