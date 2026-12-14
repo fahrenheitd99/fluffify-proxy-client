@@ -180,7 +180,7 @@ func (m model) handleMouseWheel(dir int) (tea.Model, tea.Cmd) {
 	case tabSubs:
 		// Профили прокси: колесо листает список или открытый профиль.
 		if m.ppOpen != nil {
-			n := len(m.ppRows())
+			n := len(m.ppFlat())
 			if n == 0 {
 				return m, nil
 			}
@@ -267,95 +267,75 @@ func (m model) handleMouseServers(relY int, btn tea.MouseButton, isDouble bool) 
 
 func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {
 	// Формы профиля: клики по телу игнорируем.
-	if m.ppForm.active {
-		return m, nil
-	}
-	if m.ppOpen != nil && (m.ppOutPicker.active || m.ppRuleForm.active ||
-		m.ppSubForm.active || m.ppNodeForm.active) {
+	if m.ppForm.active || (m.ppOpen != nil && m.ppInForm()) {
 		return m, nil
 	}
 
 	if m.ppOpen == nil {
-		// Список профилей: строки идут парами (строка + пустая).
+		// Список профилей: строки идут парами (строка + пустая); окно скролла
+		// считается той же формулой, что в renderPPList.
 		if len(m.pps) == 0 {
 			return m, nil
 		}
-		rowIdx := relY / 2
+		avail := maxInt(1, bodyH/2)
+		start := 0
+		if m.ppCursor >= avail {
+			start = m.ppCursor - avail + 1
+		}
+		if start > maxInt(0, len(m.pps)-avail) {
+			start = maxInt(0, len(m.pps)-avail)
+		}
+		rowIdx := start + relY/2
 		if rowIdx < 0 || rowIdx >= len(m.pps) {
 			return m, nil
 		}
 		m.ppCursor = rowIdx
 		if isDouble && btn == tea.MouseButtonLeft {
+			// Двойной клик открывает профиль, не включая его.
 			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 		}
+		// Клик по индикатору (○/●, левые колонки) — вкл/выкл профиля.
+		if btn == tea.MouseButtonLeft && x <= 4 {
+			pp := m.pps[rowIdx]
+			if m.ppRunning(pp.ID) {
+				return m.beginDisconnect()
+			}
+			return m.beginConnectProxy(pp, "Подключение профиля…")
+		}
 		return m, nil
 	}
 
-	// Модалка выбора аутбаунда: позиционная сетка (как в renderOutPicker).
-	if m.ppOutPicker.active {
-		rows := m.ppPickerRows()
-		if len(rows) == 0 {
+	// Открытый профиль: шапка — бокс параметров, ниже — сервера и правила.
+	head, body, start, avail := m.ppOpenLayout(m.width, bodyH)
+	if relY < len(head) {
+		// Пункт бокса параметров: строки 2..5 — Название/UA/HWID/Правила.
+		point := relY - 2
+		if point < 0 || point > 3 || btn != tea.MouseButtonLeft {
 			return m, nil
 		}
-		// renderBoxForm: [0] верх рамки, [1] заголовок, [2..] строки, [N+2] низ.
-		total := len(rows) + 3
-		top := (bodyH - total) / 2
-		if top < 1 {
-			top = 1
-		}
-		idx := relY - top - 2
-		if idx < 0 || idx >= len(rows) {
-			return m, nil
-		}
-		if rows[idx].isHeader {
-			return m, nil
-		}
-		m.ppOutPicker.cursor = idx
-		if isDouble && btn == tea.MouseButtonLeft {
+		m.ppCursor = point
+		switch point {
+		case 2, 3: // HWID / Правила — клик переключает
 			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		case 0, 1: // Название / UA — двойной клик открывает форму
+			if isDouble {
+				return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			}
 		}
 		return m, nil
 	}
-
-	// Экран профиля: строка 0 — имя, 1 — под-вкладки «[1] Сервера | [2] Правила»,
-	// 2 — пустая, далее строки списка.
-	if relY == 1 && btn == tea.MouseButtonLeft {
-		target := 0
-		if x >= 13 {
-			target = 1
-		}
-		if m.ppTab != target {
-			m.ppTab = target
-			m.ppCursor = 0
-		}
+	idx := start + relY - len(head)
+	if idx < 0 || idx >= len(body) || avail <= 0 {
 		return m, nil
 	}
-
-	rows := m.ppRows()
-	if len(rows) == 0 {
+	if body[idx].point < 0 {
 		return m, nil
 	}
-	start := m.ppScrollStart(len(rows), bodyH-4)
-	rowIdx := start + relY - 3
-	if rowIdx < 0 || rowIdx >= len(rows) {
-		return m, nil
-	}
-	m.ppCursor = rowIdx
+	m.ppCursor = body[idx].point
 	if isDouble && btn == tea.MouseButtonLeft {
 		return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	}
 	return m, nil
-}
-
-func (m model) ppScrollStart(n, bodyH int) int {
-	start := 0
-	if m.ppCursor >= bodyH-1 {
-		start = m.ppCursor - bodyH + 3
-	}
-	if start < 0 {
-		start = 0
-	}
-	return start
 }
 
 func (m model) handleMouseSettings(_, relY, bodyH int, btn tea.MouseButton, isDouble bool) (tea.Model, tea.Cmd) {

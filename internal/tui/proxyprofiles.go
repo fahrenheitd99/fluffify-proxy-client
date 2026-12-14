@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -21,20 +22,19 @@ import (
 
 // --- Состояние ---
 
-// ppFormState — форма создания изолированного профиля: имя, User-Agent
-// и HWID принадлежат профилю и не берутся из глобальных настроек.
+// ppFormState — форма создания и редактирования изолированного профиля:
+// имя, User-Agent и HWID принадлежат профилю и не берутся из глобальных
+// настроек. Все поля видны одновременно, курсор ходит по ним ↑↓.
 type ppFormState struct {
-	active     bool
-	step       int // 0=имя, 1=UA, 2=HWID вкл/выкл, 3=свой HWID
-	name       string
-	ua         string
-	sendHWID   bool
-	customHWID string
-	editID     string // "" — создание
+	active   bool
+	step     int // 0=имя, 1=UA, 2=HWID вкл/выкл
+	name     string
+	ua       string
+	sendHWID bool
+	editID   string // "" — создание
 
 	namePasted bool
 	uaPasted   bool
-	hwidPasted bool
 }
 
 type ppSubFormState struct {
@@ -53,37 +53,56 @@ type ppNodeFormState struct {
 	pasted bool
 }
 
+// ppRuleFormState — форма правила профиля: полный аналог глобальной
+// ruleFormState (название / JSON-импорт / тип / значения / действие).
 type ppRuleFormState struct {
-	active bool
-	step   int // 0=тип, 1=значение
-	kind   int // 0=домены, 1=IP, 2=порт
-	value  string
-
+	active    bool
+	editIdx   int // -1 = новое правило, >= 0 = редактирование
+	step      int
+	name      string
+	matchType int
+	value     string
+	outbound  int // индекс в ppOutboundList()
+	jsonRules string
+	// jsonPasted — поле JSON заполнено вставкой: показываем заглушку.
+	jsonPasted  bool
 	valuePasted bool
 }
 
-// ppOutPicker — модальное окно выбора аутбаунда правила: direct/block
-// сверху, ниже — серверы этого профиля (включая группы подписок).
-type ppOutPicker struct {
-	active  bool
-	ruleIdx int // индекс правила в ppOpen.Rules
-	cursor  int
+func (f ppRuleFormState) steps() (typeStep, valueStep, outStep, maxStep int) {
+	if f.editIdx < 0 {
+		return 2, 3, 4, 4
+	}
+	return 1, 2, 3, 3
 }
 
-type ppRow struct {
-	isHeader  bool
-	title     string
-	serverIdx int    // индекс в ppOpen.Servers (-1 — не сервер)
-	ruleIdx   int    // индекс в ppOpen.Rules (-1)
-	groupID   string // для заголовков групп / direct|block в модалке
-	info      *config.SubInfo
-	pickIdx   int // позиция строки в модалке аутбаунда (-1 — не выбор)
+// Виды пунктов сквозного списка открытого профиля.
+const (
+	ppPtName     = iota // Название
+	ppPtUA              // User-Agent
+	ppPtHWID            // HWID вкл/выкл
+	ppPtToggle          // Правила профиля вкл/выкл
+	ppPtGroupHdr        // заголовок группы серверов
+	ppPtServer          // сервер профиля
+	ppPtRule            // правило
+)
+
+type ppLine struct {
+	kind  int
+	sub   int // serverIdx / ruleIdx
+	title string
+	info  *config.SubInfo
 }
 
-// proxySubsDone — результат обновления подписок изолированного профиля.
+// proxySubsDone — завершение фонового обновления подписок профиля.
 type proxySubsDone struct {
 	err error
 	pp  config.ProxyProfile
+}
+
+type ppRLine struct {
+	line  string
+	point int // индекс пункта в ppFlat() или -1
 }
 
 // --- Хелперы ---
@@ -123,18 +142,6 @@ func (m *model) ppSave() {
 	m.refreshPPs()
 }
 
-func (m model) ppOpenIdx() int {
-	if m.ppOpen == nil {
-		return -1
-	}
-	for i := range m.pps {
-		if m.pps[i].ID == m.ppOpen.ID {
-			return i
-		}
-	}
-	return -1
-}
-
 // ppInForm — открыт ли какой-то модальный ввод профильного экрана.
 func (m model) ppInForm() bool {
 	if m.ppForm.active {
@@ -143,21 +150,128 @@ func (m model) ppInForm() bool {
 	if m.ppOpen == nil {
 		return false
 	}
-	return m.ppOutPicker.active || m.ppRuleForm.active ||
-		m.ppSubForm.active || m.ppNodeForm.active
+	return m.ppRuleForm.active || m.ppSubForm.active || m.ppNodeForm.active
+}
+
+// ppOutboundList — действия правила профиля: глобальная тройка плюс
+// собственные серверы профиля как отдельные аутбаунды (sv:<id>).
+func (m model) ppOutboundList() []string {
+	out := []string{"direct", "proxy", "block"}
+	if m.ppOpen != nil {
+		for _, s := range m.ppOpen.Servers {
+			out = append(out, "sv:"+s.ID)
+		}
+	}
+	return out
+}
+
+// ppOutboundIdx — индекс аутбаунда в списке действий (не найден → proxy).
+func (m model) ppOutboundIdx(out string) int {
+	for i, o := range m.ppOutboundList() {
+		if o == out {
+			return i
+		}
+	}
+	return 1
+}
+
+// ppOutboundLabel — короткая метка действия для формы.
+func (m model) ppOutboundLabel(idx int) string {
+	list := m.ppOutboundList()
+	if idx < 0 || idx >= len(list) {
+		return "PROXY"
+	}
+	out := list[idx]
+	if strings.HasPrefix(out, "sv:") {
+		return "SRV"
+	}
+	return strings.ToUpper(out)
+}
+
+// ppBadge — бейдж действия в списке правил: DIR/BLK/PRX как в глобальном
+// роутинге, SRV — для ссылок на серверы профиля.
+func ppBadge(out string) string {
+	if strings.HasPrefix(out, "sv:") {
+		return styleAccent.Render("SRV")
+	}
+	return formatOutboundBadge(out)
+}
+
+// --- Сквозной список пунктов открытого профиля ---
+
+func (m model) ppFlat() []ppLine {
+	pp := m.ppOpen
+	if pp == nil {
+		return nil
+	}
+	flat := make([]ppLine, 0, 4+len(pp.Servers)+len(pp.Rules)+len(pp.Subscriptions))
+	flat = append(flat,
+		ppLine{kind: ppPtName},
+		ppLine{kind: ppPtUA},
+		ppLine{kind: ppPtHWID},
+		ppLine{kind: ppPtToggle},
+	)
+	appendServers := func(title string, indices []int, info *config.SubInfo) {
+		if len(indices) == 0 {
+			return
+		}
+		flat = append(flat, ppLine{kind: ppPtGroupHdr,
+			title: fmt.Sprintf("%s (%d)", title, len(indices)), info: info})
+		for _, idx := range indices {
+			flat = append(flat, ppLine{kind: ppPtServer, sub: idx})
+		}
+	}
+	var locals []int
+	for i := range pp.Servers {
+		if pp.Servers[i].SubID == "" {
+			locals = append(locals, i)
+		}
+	}
+	appendServers("Свои серверы", locals, nil)
+	for si := range pp.Subscriptions {
+		sub := &pp.Subscriptions[si]
+		var indices []int
+		for i := range pp.Servers {
+			if pp.Servers[i].SubID == sub.ID {
+				indices = append(indices, i)
+			}
+		}
+		appendServers(uiutil.Display(sub.Name), indices, sub.Info)
+	}
+	for i := range pp.Rules {
+		flat = append(flat, ppLine{kind: ppPtRule, sub: i})
+	}
+	return flat
+}
+
+// ppServerMark — ● если профиль запущен и сервер активен (основной или в
+// правилах), иначе ○.
+func (m model) ppServerMark(idx int) string {
+	pp := m.ppOpen
+	id := pp.Servers[idx].ID
+	active := id == pp.SelectedServerID
+	for i := range pp.Rules {
+		if pp.Rules[i].Outbound == "sv:"+id {
+			active = true
+			break
+		}
+	}
+	if !active {
+		return styleMuted.Render("○ ")
+	}
+	if m.ppRunning(pp.ID) {
+		return styleAccent.Render("● ")
+	}
+	return styleMuted.Render("○ ")
 }
 
 // --- Клавиатура: вкладка «Профили прокси» ---
 
 func (m model) handleProfilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	key := msg.String()
 	if m.ppForm.active {
 		return m.handlePPFormKey(msg)
 	}
 	if m.ppOpen != nil {
-		if m.ppOutPicker.active {
-			return m.handleOutPickerKey(key)
-		}
 		if m.ppRuleForm.active {
 			return m.handlePPRuleFormKey(msg)
 		}
@@ -167,9 +281,9 @@ func (m model) handleProfilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.ppNodeForm.active {
 			return m.handlePPNodeFormKey(msg)
 		}
-		return m.handlePPOpenKey(key)
+		return m.handlePPOpenKey(msg)
 	}
-	return m.handlePPListKey(key)
+	return m.handlePPListKey(msg.String())
 }
 
 func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
@@ -188,13 +302,21 @@ func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		m.ppForm = ppFormState{active: true, sendHWID: true}
-	case "e":
+	case "enter", "e":
 		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
 			pp := m.pps[m.ppCursor]
 			m.ppOpen = &pp
-			m.ppTab = 0
 			m.ppCursor = 0
-			m.ppOffset = 0
+			m.notice = ""
+			m.noticeErr = nil
+		}
+	case "ctrl+enter":
+		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
+			pp := m.pps[m.ppCursor]
+			if m.ppRunning(pp.ID) {
+				return m.beginDisconnect()
+			}
+			return m.beginConnectProxy(pp, "Подключение профиля…")
 		}
 	case "d":
 		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
@@ -213,131 +335,178 @@ func (m model) handlePPListKey(key string) (tea.Model, tea.Cmd) {
 			m.notice = "Профиль удалён"
 			m.noticeErr = nil
 		}
-	case "enter", " ":
-		if m.ppCursor >= 0 && m.ppCursor < len(m.pps) {
-			pp := m.pps[m.ppCursor]
-			if m.ppRunning(pp.ID) {
-				return m.beginDisconnect()
-			}
-			return m.beginConnectProxy(pp, "Подключение профиля…")
-		}
 	}
 	return m, nil
 }
 
-func (m model) handlePPOpenKey(key string) (tea.Model, tea.Cmd) {
+// ppEditForm — форма настроек профиля с предзаполнением.
+func (m model) ppEditForm(step int) ppFormState {
+	pp := m.ppOpen
+	return ppFormState{
+		active:   true,
+		step:     step,
+		name:     pp.Name,
+		ua:       pp.UserAgent,
+		sendHWID: pp.SendHWID,
+		editID:   pp.ID,
+	}
+}
+
+func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	flat := m.ppFlat()
+	pp := m.ppOpen
+
+	cur := m.ppCursor
+	if cur < 0 || cur >= len(flat) {
+		cur = 0
+	}
+	line := flat[cur]
+
 	switch key {
 	case "esc", "backspace":
 		m.ppSave()
 		m.ppOpen = nil
 		return m, nil
-	case "tab":
-		m.ppTab = 1 - m.ppTab
-		m.ppCursor = 0
-		m.ppOffset = 0
-		return m, nil
 	case "up", "k":
-		if m.ppCursor > 0 {
-			m.ppCursor--
-		} else if n := len(m.ppRows()); n > 0 {
-			m.ppCursor = n - 1
+		if cur > 0 {
+			m.ppCursor = cur - 1
+		} else {
+			m.ppCursor = len(flat) - 1
 		}
 	case "down", "j":
-		if m.ppCursor < len(m.ppRows())-1 {
-			m.ppCursor++
+		if cur < len(flat)-1 {
+			m.ppCursor = cur + 1
 		} else {
 			m.ppCursor = 0
 		}
+	case "ctrl+enter":
+		// Вкл/выкл профиля — только Ctrl+Enter или клик по индикатору.
+		if m.ppRunning(pp.ID) {
+			return m.beginDisconnect()
+		}
+		return m.beginConnectProxy(*pp, "Подключение профиля…")
+	case "enter", "e":
+		switch line.kind {
+		case ppPtName:
+			m.ppForm = m.ppEditForm(0)
+		case ppPtUA:
+			m.ppForm = m.ppEditForm(1)
+		case ppPtHWID:
+			pp.SendHWID = !pp.SendHWID
+			m.ppSave()
+		case ppPtToggle:
+			pp.RoutingEnabled = !pp.RoutingEnabled
+			m.ppSave()
+		case ppPtServer:
+			pp.SelectedServerID = pp.Servers[line.sub].ID
+			m.ppSave()
+			if m.ppRunning(pp.ID) {
+				return m.beginConnectProxy(*pp, "Переподключение профиля…")
+			}
+			m.notice = "Основной сервер профиля выбран"
+			m.noticeErr = nil
+		case ppPtRule:
+			m.ppRuleForm = m.ppRuleFromExisting(line.sub, pp.Rules[line.sub])
+		}
+		return m, nil
+	case " ", "left", "right", "h", "l":
+		switch line.kind {
+		case ppPtHWID:
+			if key == " " || key == "left" || key == "right" {
+				pp.SendHWID = !pp.SendHWID
+				m.ppSave()
+			}
+		case ppPtToggle:
+			if key == " " || key == "left" || key == "right" {
+				pp.RoutingEnabled = !pp.RoutingEnabled
+				m.ppSave()
+			}
+		case ppPtRule:
+			// Смена действия ←/→ — как в глобальном роутинге, но цикл
+			// включает и собственные серверы профиля.
+			if key == " " {
+				pp.Rules[line.sub].Enabled = !pp.Rules[line.sub].Enabled
+				m.ppSave()
+				m.notice = "Правило: " + onOffLabel(pp.Rules[line.sub].Enabled)
+				m.noticeErr = nil
+				return m, nil
+			}
+			list := m.ppOutboundList()
+			pp.Rules[line.sub].Outbound = cycleString(list, pp.Rules[line.sub].Outbound,
+				key == "left" || key == "h")
+			m.ppSave()
+			m.notice = "Действие: " + m.ppOutboundLabel(m.ppOutboundIdx(pp.Rules[line.sub].Outbound))
+			m.noticeErr = nil
+		}
+		return m, nil
+	case "o":
+		if line.kind == ppPtRule {
+			list := m.ppOutboundList()
+			pp.Rules[line.sub].Outbound = cycleString(list, pp.Rules[line.sub].Outbound, false)
+			m.ppSave()
+			m.notice = "Действие: " + m.ppOutboundLabel(m.ppOutboundIdx(pp.Rules[line.sub].Outbound))
+			m.noticeErr = nil
+		}
+	case "shift+up", "ctrl+up", "K":
+		if line.kind == ppPtRule && line.sub > 0 {
+			pp.Rules[line.sub-1], pp.Rules[line.sub] = pp.Rules[line.sub], pp.Rules[line.sub-1]
+			m.ppCursor--
+			m.ppSave()
+			m.notice = "Поднято: " + pp.Rules[line.sub-1].Name
+			m.noticeErr = nil
+		}
+	case "shift+down", "ctrl+down", "J":
+		if line.kind == ppPtRule && line.sub < len(pp.Rules)-1 {
+			pp.Rules[line.sub+1], pp.Rules[line.sub] = pp.Rules[line.sub], pp.Rules[line.sub+1]
+			m.ppCursor++
+			m.ppSave()
+			m.notice = "Опущено: " + pp.Rules[line.sub+1].Name
+			m.noticeErr = nil
+		}
 	case "a":
-		if m.ppTab == 0 {
-			m.ppSubForm = ppSubFormState{active: true}
-		} else {
+		if line.kind == ppPtRule {
 			m.ppRuleForm = ppRuleFormState{active: true}
+		} else {
+			m.ppSubForm = ppSubFormState{active: true}
 		}
 	case "n":
-		if m.ppTab == 0 {
-			m.ppNodeForm = ppNodeFormState{active: true}
-		}
+		m.ppNodeForm = ppNodeFormState{active: true}
 	case "r", "u", "U":
-		if m.ppTab == 0 {
+		if len(pp.Subscriptions) > 0 {
 			return m, m.syncProxySubsCmd()
 		}
-	case " ":
-		if m.ppTab == 1 && m.ppCursor < len(m.ppRows()) {
-			row := m.ppRows()[m.ppCursor]
-			if row.ruleIdx == -1 && !row.isHeader {
-				m.ppOpen.RoutingEnabled = !m.ppOpen.RoutingEnabled
-				m.ppSave()
-			} else if row.ruleIdx >= 0 {
-				m.ppOpen.Rules[row.ruleIdx].Enabled = !m.ppOpen.Rules[row.ruleIdx].Enabled
-				m.ppSave()
-			}
-		}
 	case "d":
-		if m.ppTab == 0 && m.ppCursor < len(m.ppRows()) {
-			row := m.ppRows()[m.ppCursor]
-			if row.serverIdx >= 0 {
-				return m.ppDeleteServer(row.serverIdx)
-			}
-		} else if m.ppTab == 1 && m.ppCursor < len(m.ppRows()) {
-			row := m.ppRows()[m.ppCursor]
-			if row.ruleIdx >= 0 {
-				m.ppOpen.Rules = append(m.ppOpen.Rules[:row.ruleIdx],
-					m.ppOpen.Rules[row.ruleIdx+1:]...)
-				m.ppSave()
-				if m.ppCursor >= len(m.ppRows()) {
-					m.ppCursor = maxInt(0, len(m.ppRows())-1)
-				}
-			}
-		}
-	case "enter":
-		if m.ppCursor >= len(m.ppRows()) {
-			return m, nil
-		}
-		row := m.ppRows()[m.ppCursor]
-		if m.ppTab == 0 {
-			if row.serverIdx >= 0 {
-				// Выбор основного аутбаунда профиля; при активном профиле —
-				// переподключение с новым основным сервером.
-				m.ppOpen.SelectedServerID = m.ppOpen.Servers[row.serverIdx].ID
-				m.ppSave()
-				if m.ppRunning(m.ppOpen.ID) {
-					return m.beginConnectProxy(*m.ppOpen, "Переподключение профиля…")
-				}
-				m.notice = "Основной сервер профиля выбран"
-				m.noticeErr = nil
-			}
-			return m, nil
-		}
-		// Вкладка правил: строка 0 — тумблер правил, остальные — правила.
-		if row.ruleIdx == -1 && !row.isHeader {
-			m.ppOpen.RoutingEnabled = !m.ppOpen.RoutingEnabled
+		switch line.kind {
+		case ppPtServer:
+			return m.ppDeleteServer(line.sub)
+		case ppPtRule:
+			pp.Rules = append(pp.Rules[:line.sub], pp.Rules[line.sub+1:]...)
 			m.ppSave()
-			return m, nil
-		}
-		if row.ruleIdx >= 0 {
-			m.ppOutPicker = ppOutPicker{active: true, ruleIdx: row.ruleIdx}
-			return m, nil
+			if m.ppCursor >= len(flat)-1 {
+				m.ppCursor = maxInt(0, len(flat)-2)
+			}
 		}
 	}
 	return m, nil
 }
 
 func (m model) ppDeleteServer(idx int) (tea.Model, tea.Cmd) {
-	srvID := m.ppOpen.Servers[idx].ID
-	m.ppOpen.Servers = append(m.ppOpen.Servers[:idx], m.ppOpen.Servers[idx+1:]...)
-	if m.ppOpen.SelectedServerID == srvID {
-		m.ppOpen.SelectedServerID = ""
+	pp := m.ppOpen
+	srvID := pp.Servers[idx].ID
+	pp.Servers = append(pp.Servers[:idx], pp.Servers[idx+1:]...)
+	if pp.SelectedServerID == srvID {
+		pp.SelectedServerID = ""
 	}
 	// Правила, ссылающиеся на удалённый сервер, возвращаются на proxy.
-	for i := range m.ppOpen.Rules {
-		if m.ppOpen.Rules[i].Outbound == "sv:"+srvID {
-			m.ppOpen.Rules[i].Outbound = "proxy"
+	for i := range pp.Rules {
+		if pp.Rules[i].Outbound == "sv:"+srvID {
+			pp.Rules[i].Outbound = "proxy"
 		}
 	}
 	m.ppSave()
-	if m.ppCursor >= len(m.ppRows()) {
-		m.ppCursor = maxInt(0, len(m.ppRows())-1)
+	if m.ppCursor >= len(m.ppFlat()) {
+		m.ppCursor = maxInt(0, len(m.ppFlat())-1)
 	}
 	return m, nil
 }
@@ -359,7 +528,7 @@ func (m model) handlePPFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ppForm = f
 		return m, nil
 	case "down":
-		if f.step < 3 {
+		if f.step < 2 {
 			f.step++
 		}
 		m.ppForm = f
@@ -369,7 +538,7 @@ func (m model) handlePPFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.noticeErr = apperr.New("ui", "form_url", nil)
 			return m, nil
 		}
-		if f.step < 3 {
+		if f.step < 2 {
 			f.step++
 			m.ppForm = f
 			return m, nil
@@ -397,8 +566,6 @@ func (m model) handlePPFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			f.name = trimLastRune(f.name)
 		case 1:
 			f.ua = trimLastRune(f.ua)
-		case 3:
-			f.customHWID = trimLastRune(f.customHWID)
 		}
 		m.ppForm = f
 		return m, nil
@@ -411,8 +578,6 @@ func (m model) handlePPFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			f.name += add
 		case 1:
 			f.ua += add
-		case 3:
-			f.customHWID += add
 		}
 	}
 	m.ppForm = f
@@ -422,11 +587,10 @@ func (m model) handlePPFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *model) ppSaveForm(f ppFormState) {
 	if f.editID == "" {
 		pp := config.ProxyProfile{
-			ID:         config.NewID(),
-			Name:       strings.TrimSpace(f.name),
-			UserAgent:  strings.TrimSpace(f.ua),
-			SendHWID:   f.sendHWID,
-			CustomHWID: strings.TrimSpace(f.customHWID),
+			ID:        config.NewID(),
+			Name:      strings.TrimSpace(f.name),
+			UserAgent: strings.TrimSpace(f.ua),
+			SendHWID:  f.sendHWID,
 		}
 		_ = config.SaveProxyProfile(&pp)
 	} else {
@@ -435,7 +599,6 @@ func (m *model) ppSaveForm(f ppFormState) {
 				m.pps[i].Name = strings.TrimSpace(f.name)
 				m.pps[i].UserAgent = strings.TrimSpace(f.ua)
 				m.pps[i].SendHWID = f.sendHWID
-				m.pps[i].CustomHWID = strings.TrimSpace(f.customHWID)
 				_ = config.SaveProxyProfile(&m.pps[i])
 				if m.ppOpen != nil && m.ppOpen.ID == f.editID {
 					pp := m.pps[i]
@@ -481,12 +644,11 @@ func (m model) handlePPSubFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		sub := config.Subscription{
-			ID:         config.NewID(),
-			Name:       strings.TrimSpace(f.name),
-			URL:        strings.TrimSpace(f.url),
-			UserAgent:  m.ppOpen.UserAgent,
-			SendHWID:   m.ppOpen.SendHWID,
-			CustomHWID: m.ppOpen.CustomHWID,
+			ID:        config.NewID(),
+			Name:      strings.TrimSpace(f.name),
+			URL:       strings.TrimSpace(f.url),
+			UserAgent: m.ppOpen.UserAgent,
+			SendHWID:  m.ppOpen.SendHWID,
 		}
 		m.ppOpen.Subscriptions = append(m.ppOpen.Subscriptions, sub)
 		m.ppSave()
@@ -564,11 +726,13 @@ func (m model) handlePPNodeFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// --- Форма правила профиля ---
+// --- Форма правила профиля (аналог глобальной) ---
 
 func (m model) handlePPRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	f := m.ppRuleForm
 	key := msg.String()
+	isNew := f.editIdx < 0
+	typeStep, valueStep, outStep, maxStep := f.steps()
 
 	switch key {
 	case "esc":
@@ -581,58 +745,67 @@ func (m model) handlePPRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ppRuleForm = f
 		return m, nil
 	case "down":
-		if f.step < 1 {
+		if f.step < maxStep {
 			f.step++
 		}
 		m.ppRuleForm = f
 		return m, nil
-	case "left":
-		f.kind = (f.kind + 2) % 3
-		m.ppRuleForm = f
-		return m, nil
-	case "right":
-		f.kind = (f.kind + 1) % 3
-		m.ppRuleForm = f
-		return m, nil
+	case "ctrl+s":
+		return m.ppCommitRuleForm()
 	case "enter":
-		if f.step == 0 {
-			f.step = 1
+		if f.step < maxStep {
+			// Значения обязательны только при ручном вводе — с заполненным
+			// JSON поле значений можно пропустить целиком.
+			if f.step == valueStep && strings.TrimSpace(f.value) == "" &&
+				strings.TrimSpace(f.jsonRules) == "" {
+				m.noticeErr = apperr.New("ui", "form_value", nil)
+				return m, nil
+			}
+			f.step++
 			m.ppRuleForm = f
 			return m, nil
 		}
-		if strings.TrimSpace(f.value) == "" {
-			m.noticeErr = apperr.New("ui", "form_url", nil)
-			return m, nil
+		return m.ppCommitRuleForm()
+	case "tab", "right":
+		if f.step == typeStep {
+			f.matchType = (f.matchType + 1) % len(ruleFieldTypes)
+		} else if f.step == outStep {
+			f.outbound = (f.outbound + 1) % len(m.ppOutboundList())
 		}
-		rule := config.RoutingRule{
-			ID:       config.NewID(),
-			Name:     ruleKindName(f.kind) + ": " + strings.TrimSpace(f.value),
-			Enabled:  true,
-			Outbound: "proxy",
+	case "shift+tab", "left":
+		if f.step == typeStep {
+			f.matchType = (f.matchType + len(ruleFieldTypes) - 1) % len(ruleFieldTypes)
+		} else if f.step == outStep {
+			n := len(m.ppOutboundList())
+			f.outbound = (f.outbound + n - 1) % n
 		}
-		switch f.kind {
-		case 0:
-			rule.Domains = splitRuleValues(f.value)
-		case 1:
-			rule.IPs = splitRuleValues(f.value)
-		case 2:
-			rule.Port = strings.TrimSpace(f.value)
-		}
-		m.ppOpen.Rules = append(m.ppOpen.Rules, rule)
-		m.ppSave()
-		m.ppRuleForm = ppRuleFormState{}
-		// Аутбаунд нового правила выбирается модальным окном.
-		m.ppOutPicker = ppOutPicker{active: true, ruleIdx: len(m.ppOpen.Rules) - 1}
-		return m, nil
 	case "backspace":
-		if f.step == 1 {
+		switch f.step {
+		case 0:
+			f.name = trimLastRune(f.name)
+		case 1:
+			if isNew {
+				f.jsonRules = trimLastRune(f.jsonRules)
+			}
+		case valueStep:
 			f.value = trimLastRune(f.value)
-			m.ppRuleForm = f
-			return m, nil
 		}
+		m.ppRuleForm = f
+		return m, nil
 	}
 
-	if f.step == 1 {
+	switch f.step {
+	case 0:
+		if add := extractInputText(msg); add != "" {
+			f.name += add
+		}
+	case 1:
+		if isNew {
+			if add := extractInputText(msg); add != "" {
+				f.jsonRules += add
+			}
+		}
+	case valueStep:
 		if add := extractInputText(msg); add != "" {
 			f.value += add
 		}
@@ -641,200 +814,164 @@ func (m model) handlePPRuleFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func ruleKindName(k int) string {
-	switch k {
-	case 0:
-		return "Домены"
-	case 1:
-		return "IP"
-	default:
-		return "Порт"
-	}
-}
-
-func splitRuleValues(v string) []string {
-	parts := strings.FieldsFunc(v, func(r rune) bool {
-		return r == ',' || r == ' ' || r == ';'
-	})
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// --- Модалка выбора аутбаунда ---
-
-func (m model) handleOutPickerKey(key string) (tea.Model, tea.Cmd) {
-	rows := m.ppPickerRows()
-	p := m.ppOutPicker
-	switch key {
-	case "esc":
-		m.ppOutPicker = ppOutPicker{}
-		return m, nil
-	case "up", "k":
-		if p.cursor > 0 {
-			p.cursor--
-		} else if len(rows) > 0 {
-			p.cursor = len(rows) - 1
-		}
-	case "down", "j":
-		if p.cursor < len(rows)-1 {
-			p.cursor++
-		} else {
-			p.cursor = 0
-		}
-	case "enter":
-		return m.ppApplyOutbound()
-	}
-	m.ppOutPicker = p
-	return m, nil
-}
-
-func (m model) ppApplyOutbound() (tea.Model, tea.Cmd) {
-	rows := m.ppPickerRows()
-	p := m.ppOutPicker
-	if p.cursor < 0 || p.cursor >= len(rows) {
+// ppCommitRuleForm — сохранение формы правила в профиль (аналог
+// commitRuleForm глобального роутинга).
+func (m model) ppCommitRuleForm() (tea.Model, tea.Cmd) {
+	f := m.ppRuleForm
+	pp := m.ppOpen
+	if pp == nil {
+		m.ppRuleForm = ppRuleFormState{}
 		return m, nil
 	}
-	row := rows[p.cursor]
-	m.ppOutPicker = ppOutPicker{}
-	if row.pickIdx < 0 {
-		return m, nil
-	}
-	switch row.groupID {
-	case "direct", "block":
-		outbound := row.groupID
-		if p.ruleIdx >= 0 && p.ruleIdx < len(m.ppOpen.Rules) {
-			m.ppOpen.Rules[p.ruleIdx].Outbound = outbound
+
+	// В новом правиле заполнено поле JSON: правила импортируются пачкой.
+	if f.editIdx < 0 && strings.TrimSpace(f.jsonRules) != "" {
+		rules, err := parseExternalRulesJSON(f.jsonRules)
+		if err != nil {
+			// Форма остаётся открытой: можно поправить вставку и сохранить снова.
+			m.noticeErr = apperr.New("parse", "json_invalid", err)
+			return m, nil
 		}
+		pp.Rules = append(pp.Rules, rules...)
 		m.ppSave()
+		m.ppRuleForm = ppRuleFormState{}
+		m.ppCursor = len(m.ppFlat()) - 1
+		m.notice = fmt.Sprintf("Импортировано %d правил", len(rules))
+		m.noticeErr = nil
 		return m, nil
-	case "sv":
-		if row.serverIdx >= 0 {
-			outbound := "sv:" + m.ppOpen.Servers[row.serverIdx].ID
-			if p.ruleIdx >= 0 && p.ruleIdx < len(m.ppOpen.Rules) {
-				m.ppOpen.Rules[p.ruleIdx].Outbound = outbound
-			}
-			m.ppSave()
+	}
+
+	rawVals := strings.Split(f.value, ",")
+	vals := make([]string, 0, len(rawVals))
+	for _, v := range rawVals {
+		if t := strings.TrimSpace(v); t != "" {
+			vals = append(vals, t)
 		}
 	}
+	if len(vals) == 0 {
+		m.noticeErr = apperr.New("ui", "form_value", nil)
+		return m, nil
+	}
+
+	name := strings.TrimSpace(f.name)
+	if name == "" {
+		name = vals[0]
+	}
+
+	isEdit := f.editIdx >= 0 && f.editIdx < len(pp.Rules)
+	rule := config.RoutingRule{
+		ID:       config.NewID(),
+		Name:     name,
+		Enabled:  true,
+		Outbound: m.ppOutboundList()[f.outbound],
+	}
+	if isEdit {
+		rule.ID = pp.Rules[f.editIdx].ID
+		rule.Enabled = pp.Rules[f.editIdx].Enabled
+	}
+
+	switch ruleFieldTypes[f.matchType].key {
+	case "domain":
+		rule.Domains = vals
+	case "ip":
+		rule.IPs = vals
+	case "protocol":
+		rule.Protocol = vals
+	case "port":
+		rule.Port = strings.Join(vals, ",")
+	case "network":
+		rule.Network = strings.Join(vals, ",")
+	case "source":
+		rule.Source = vals
+	case "sourcePort":
+		rule.SourcePort = strings.Join(vals, ",")
+	case "localIP":
+		rule.LocalIP = vals
+	case "localPort":
+		rule.LocalPort = strings.Join(vals, ",")
+	case "inboundTag":
+		rule.InboundTag = vals
+	case "attrs":
+		attrs := make(map[string]string, len(vals))
+		for _, pair := range vals {
+			k, v, ok := strings.Cut(pair, "=")
+			if ok && strings.TrimSpace(k) != "" {
+				attrs[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+		if len(attrs) > 0 {
+			rule.Attrs = attrs
+		} else {
+			m.noticeErr = apperr.New("ui", "form_value", nil)
+			return m, nil
+		}
+	}
+
+	if isEdit {
+		pp.Rules[f.editIdx] = rule
+	} else {
+		pp.Rules = append(pp.Rules, rule)
+	}
+	m.ppSave()
+	m.ppRuleForm = ppRuleFormState{}
+	m.ppCursor = len(m.ppFlat()) - 1
 	return m, nil
 }
 
-// ppPickerRows — строки модалки: direct, block, затем серверы профиля
-// (группы подписок, как в глобальном списке).
-func (m model) ppPickerRows() []ppRow {
-	rows := []ppRow{
-		{groupID: "direct", title: "direct", pickIdx: 0},
-		{groupID: "block", title: "block", pickIdx: 1},
+// ppRuleFromExisting — предзаполнение формы правила профиля (аналог
+// ruleFormFromExisting).
+func (m model) ppRuleFromExisting(idx int, r config.RoutingRule) ppRuleFormState {
+	f := ppRuleFormState{
+		active:   true,
+		editIdx:  idx,
+		name:     r.Name,
+		outbound: m.ppOutboundIdx(r.Outbound),
 	}
-	pick := 2
-	appendServers := func(title string, indices []int) {
-		if len(indices) == 0 {
-			return
+	switch {
+	case len(r.Domains) > 0:
+		f.matchType = 0
+		f.value = strings.Join(r.Domains, ", ")
+	case len(r.IPs) > 0:
+		f.matchType = 1
+		f.value = strings.Join(r.IPs, ", ")
+	case len(r.Protocol) > 0:
+		f.matchType = 2
+		f.value = strings.Join(r.Protocol, ", ")
+	case r.Port != "":
+		f.matchType = 3
+		f.value = r.Port
+	case r.Network != "":
+		f.matchType = 4
+		f.value = r.Network
+	case len(r.Source) > 0:
+		f.matchType = 5
+		f.value = strings.Join(r.Source, ", ")
+	case r.SourcePort != "":
+		f.matchType = 6
+		f.value = r.SourcePort
+	case len(r.LocalIP) > 0:
+		f.matchType = 7
+		f.value = strings.Join(r.LocalIP, ", ")
+	case r.LocalPort != "":
+		f.matchType = 8
+		f.value = r.LocalPort
+	case len(r.InboundTag) > 0:
+		f.matchType = 9
+		f.value = strings.Join(r.InboundTag, ", ")
+	case len(r.Attrs) > 0:
+		f.matchType = 10
+		keys := make([]string, 0, len(r.Attrs))
+		for k := range r.Attrs {
+			keys = append(keys, k)
 		}
-		rows = append(rows, ppRow{isHeader: true,
-			title: fmt.Sprintf("%s (%d)", title, len(indices))})
-		for _, idx := range indices {
-			rows = append(rows, ppRow{groupID: "sv", serverIdx: idx,
-				title: m.ppOpen.Servers[idx].Name, pickIdx: pick})
-			pick++
+		sort.Strings(keys)
+		pairs := make([]string, 0, len(keys))
+		for _, k := range keys {
+			pairs = append(pairs, k+"="+r.Attrs[k])
 		}
+		f.value = strings.Join(pairs, ", ")
 	}
-	var locals []int
-	for i := range m.ppOpen.Servers {
-		if m.ppOpen.Servers[i].SubID == "" {
-			locals = append(locals, i)
-		}
-	}
-	appendServers("Свои серверы", locals)
-	for _, sub := range m.ppOpen.Subscriptions {
-		var indices []int
-		for i := range m.ppOpen.Servers {
-			if m.ppOpen.Servers[i].SubID == sub.ID {
-				indices = append(indices, i)
-			}
-		}
-		appendServers(uiutil.Display(sub.Name), indices)
-	}
-	return rows
-}
-
-// --- Список строк профильного экрана ---
-
-func (m model) ppRows() []ppRow {
-	if m.ppOpen == nil {
-		return nil
-	}
-	if m.ppTab == 1 {
-		return m.ppRuleRows()
-	}
-	return m.ppServerRows()
-}
-
-func (m model) ppServerRows() []ppRow {
-	rows := make([]ppRow, 0, len(m.ppOpen.Servers)+len(m.ppOpen.Subscriptions)+1)
-	appendGroup := func(groupID, title string, indices []int, info *config.SubInfo) {
-		rows = append(rows, ppRow{isHeader: true, groupID: groupID,
-			title: fmt.Sprintf("%s (%d)", title, len(indices)), info: info})
-		for _, idx := range indices {
-			rows = append(rows, ppRow{groupID: groupID, serverIdx: idx,
-				title: m.ppOpen.Servers[idx].Name})
-		}
-	}
-	var locals []int
-	for i := range m.ppOpen.Servers {
-		if m.ppOpen.Servers[i].SubID == "" {
-			locals = append(locals, i)
-		}
-	}
-	appendGroup("locals", "Свои серверы", locals, nil)
-	for si := range m.ppOpen.Subscriptions {
-		sub := &m.ppOpen.Subscriptions[si]
-		var indices []int
-		for i := range m.ppOpen.Servers {
-			if m.ppOpen.Servers[i].SubID == sub.ID {
-				indices = append(indices, i)
-			}
-		}
-		appendGroup(sub.ID, uiutil.Display(sub.Name), indices, sub.Info)
-	}
-	return rows
-}
-
-func (m model) ppRuleRows() []ppRow {
-	rows := make([]ppRow, 0, len(m.ppOpen.Rules)+1)
-	rows = append(rows, ppRow{title: "__enabled__"}) // строка-тумблер
-	for i := range m.ppOpen.Rules {
-		r := &m.ppOpen.Rules[i]
-		cond := ruleCondSummary(r)
-		rows = append(rows, ppRow{ruleIdx: i,
-			title: fmt.Sprintf("%s — %s → %s", uiutil.Display(r.Name), cond, m.ppOpen.OutboundLabel(*r))})
-	}
-	return rows
-}
-
-func ruleCondSummary(r *config.RoutingRule) string {
-	var parts []string
-	if len(r.Domains) > 0 {
-		parts = append(parts, strings.Join(r.Domains, ", "))
-	}
-	if len(r.IPs) > 0 {
-		parts = append(parts, strings.Join(r.IPs, ", "))
-	}
-	if r.Port != "" {
-		parts = append(parts, "порт "+r.Port)
-	}
-	if r.Network != "" {
-		parts = append(parts, r.Network)
-	}
-	if len(parts) == 0 {
-		return "без условий"
-	}
-	return strings.Join(parts, " · ")
+	return f
 }
 
 // --- Подключение профиля ---
@@ -908,17 +1045,19 @@ func (m model) connectProxyCmd(pp config.ProxyProfile) tea.Cmd {
 	}
 }
 
-// syncProxySubsCmd — обновление всех подписок профиля (UA/HWID — собственные
-// значения профиля).
+// syncProxySubsCmd — обновление всех подписок профиля. UA — собственный
+// User-Agent профиля; HWID — системный (профиль только решает, отправлять
+// ли его).
 func (m model) syncProxySubsCmd() tea.Cmd {
 	pp := *m.ppOpen
+	hwid := m.store.Settings.HWID
 	return func() tea.Msg {
-		err := syncProxyProfileSubs(&pp)
+		err := syncProxyProfileSubs(&pp, hwid)
 		return proxySubsDone{err: err, pp: pp}
 	}
 }
 
-func syncProxyProfileSubs(pp *config.ProxyProfile) error {
+func syncProxyProfileSubs(pp *config.ProxyProfile, hwid string) error {
 	var firstErr error
 	for i := range pp.Subscriptions {
 		sub := &pp.Subscriptions[i]
@@ -926,7 +1065,7 @@ func syncProxyProfileSubs(pp *config.ProxyProfile) error {
 		res, err := parser.FetchSubscription(ctx, sub.URL, parser.FetchOptions{
 			UserAgent:   pp.UserAgent,
 			SendHWID:    pp.SendHWID,
-			HWID:        pp.CustomHWID,
+			HWID:        hwid,
 			DeviceOS:    osutil.OSName(),
 			DeviceVer:   config.DeviceOSVersion(),
 			DeviceModel: config.DeviceModel(),
@@ -988,9 +1127,6 @@ func (m model) renderProfiles(w, h int) string {
 		return m.renderPPForm(w, h)
 	}
 	if m.ppOpen != nil {
-		if m.ppOutPicker.active {
-			return m.renderOutPicker(w, h)
-		}
 		if m.ppRuleForm.active {
 			return m.renderPPRuleForm(w, h)
 		}
@@ -1010,12 +1146,23 @@ func (m model) renderPPList(w, h int) string {
 		return padLines([]string{"", styleMuted.Render("  Профилей пока нет.")}, h)
 	}
 
+	// Окно скролла: список идёт парами (строка + пустая), окно вычисляется
+	// чисто — та же формула используется в mouse-кликах.
+	avail := maxInt(1, h/2)
+	start := 0
+	if m.ppCursor >= avail {
+		start = m.ppCursor - avail + 1
+	}
+	if start > maxInt(0, len(m.pps)-avail) {
+		start = maxInt(0, len(m.pps)-avail)
+	}
+
 	lines := make([]string, 0, h)
-	end := m.ppOffset + h
+	end := start + avail
 	if end > len(m.pps) {
 		end = len(m.pps)
 	}
-	for pos := m.ppOffset; pos < end; pos++ {
+	for pos := start; pos < end; pos++ {
 		pp := m.pps[pos]
 		selected := pos == m.ppCursor
 		prefix := "  "
@@ -1035,130 +1182,190 @@ func (m model) renderPPList(w, h int) string {
 	return padLines(lines, h)
 }
 
-func (m model) renderPPOpen(w, h int) string {
-	tabs := []string{"Сервера", "Правила"}
-	var tparts []string
-	for i, t := range tabs {
-		lbl := fmt.Sprintf("[%d] %s", i+1, t)
-		if m.ppTab == i {
-			tparts = append(tparts, renderTabActive(lbl))
-		} else {
-			tparts = append(tparts, styleTabIdle.Render(lbl))
-		}
+// ppOpenLayout — строки открытого профиля: фиксированная шапка (бокс
+// параметров) и скроллящееся тело (сервера + правила). Каждая строка тела
+// несёт индекс пункта сквозного списка (-1 — заголовок секции).
+func (m model) ppOpenLayout(w, h int) (head []string, body []ppRLine, start, avail int) {
+	pp := m.ppOpen
+	innerW := maxInt(20, w-4)
+	flat := m.ppFlat()
+
+	cur := m.ppCursor
+	if cur < 0 || cur >= len(flat) {
+		cur = 0
 	}
 
-	lines := []string{" " + uiutil.Display(m.ppOpen.Name), " " + strings.Join(tparts, "  "), ""}
-
-	rows := m.ppRows()
-	if len(rows) == 0 {
-		empty := "  Серверов нет."
-		if m.ppTab == 1 {
-			empty = "  Правил нет."
-		}
-		lines = append(lines, styleMuted.Render(empty))
-		return padLines(lines, h)
+	// Бокс «Параметры профиля» — аналог «Параметры профиля» глобального
+	// роутинга.
+	const blurred = "⠿⠿⠿⠿⠿⠿⠿⠿"
+	uaVal := ""
+	if strings.TrimSpace(pp.UserAgent) != "" {
+		uaVal = blurred
 	}
-
-	start := m.ppScrollStart(len(rows), h-4)
-	bodyH := h - len(lines) - 1
-	end := start + bodyH
-	if end > len(rows) {
-		end = len(rows)
+	paramRows := []string{
+		renderSettingRow("Название", uiutil.Display(pp.Name), cur == 0, innerW),
+		renderSettingRow("User-Agent", uaVal, cur == 1, innerW),
+		renderSettingRow("HWID", onOffLabel(pp.SendHWID), cur == 2, innerW),
+		renderSettingRow("Правила", onOffLabel(pp.RoutingEnabled), cur == 3, innerW),
 	}
+	head = strings.Split(renderBox("Параметры профиля", paramRows, w), "\n")
 
-	ppRunning := m.ppRunning(m.ppOpen.ID)
-	for pos := start; pos < end; pos++ {
-		row := rows[pos]
-		selected := pos == m.ppCursor
-
-		var prefix, text string
-		if m.ppTab == 1 && row.ruleIdx == -1 && !row.isHeader {
-			tgl := "выкл"
-			tglStyle := styleMuted
-			if m.ppOpen.RoutingEnabled {
-				tgl = "вкл"
-				tglStyle = styleAccent
-			}
-			prefix = "  "
-			text = fmt.Sprintf("Правила профиля: %s", tglStyle.Render(tgl))
-		} else if row.isHeader {
-			arrow := " ▾  "
-			prefix := " "
-			if selected {
-				prefix = styleAccent.Render("┃")
-			}
-			rightMeta := fmt.Sprintf("[%d]", countGroup(rows, row.groupID))
-			if row.info != nil {
-				rightMeta = fmt.Sprintf("%s · [%d]", formatSubCompact(row.info), countGroup(rows, row.groupID))
-			}
-			line := clipLine(fmt.Sprintf("%s%s%s%s", prefix, arrow,
-				styleTitle.Render(row.title), styleMuted.Render(" "+rightMeta+" ")), w)
-			if selected {
-				line = highlightRow(line, w)
-			}
-			lines = append(lines, line)
-			continue
-		} else if m.ppTab == 0 {
-			mark := "   "
-			if row.serverIdx >= 0 && m.ppOpen.ServerActive(m.ppOpen.Servers[row.serverIdx].ID) {
-				if ppRunning {
-					mark = styleAccent.Render("● ")
-				} else {
-					mark = styleMuted.Render("○ ")
+	// Сервера — как список в глобальном приложении: точка-индикатор,
+	// имя, метка основного справа.
+	body = append(body, ppRLine{
+		line:  clipLine(" "+styleMuted.Render(fmt.Sprintf("Сервера (%d):", len(pp.Servers))), w),
+		point: -1,
+	})
+	appendServers := func(indices []int) {
+		for _, idx := range indices {
+			i := idx
+			var flatIdx int
+			for j, ln := range flat {
+				if ln.kind == ppPtServer && ln.sub == i {
+					flatIdx = j
+					break
 				}
 			}
-			prefix = "   "
+			srv := pp.Servers[idx]
+			selected := cur == flatIdx
+			prefix := "  "
 			if selected {
 				prefix = styleAccent.Render("▸ ")
 			}
-			srv := m.ppOpen.Servers[row.serverIdx]
 			name := uiutil.Display(srv.Name)
 			if selected {
 				name = styleCursorRow.Render(name)
 			}
 			main := ""
-			if row.serverIdx >= 0 && m.ppOpen.Servers[row.serverIdx].ID == m.ppOpen.SelectedServerID {
-				main = styleMuted.Render(" · основной")
+			if srv.ID == pp.SelectedServerID || (pp.SelectedServerID == "" && idx == 0) {
+				main = styleMuted.Render(" основной")
 			}
-			text = fmt.Sprintf("%s%s%s", mark, name, main)
-		} else {
-			prefix = "   "
+			leftW := termWidth(prefix) + termWidth("● ")
+			gap := maxInt(0, w-leftW-termWidth(name)-termWidth(main))
+			row := clipLine(prefix+m.ppServerMark(idx)+name+strings.Repeat(" ", gap)+main, w)
 			if selected {
-				prefix = styleAccent.Render("▸ ")
+				row = highlightRow(row, w)
 			}
-			r := &m.ppOpen.Rules[row.ruleIdx]
-			mark := styleMuted.Render("○ ")
-			if r.Enabled {
-				mark = styleAccent.Render("● ")
-			}
-			name := uiutil.Display(r.Name)
-			if selected {
-				name = styleCursorRow.Render(name)
-			}
-			text = fmt.Sprintf("%s%s → %s", mark, name, m.ppOpen.OutboundLabel(*r))
+			body = append(body, ppRLine{line: row, point: flatIdx})
 		}
+	}
+	var locals []int
+	for i := range pp.Servers {
+		if pp.Servers[i].SubID == "" {
+			locals = append(locals, i)
+		}
+	}
+	if len(pp.Servers) == 0 {
+		body = append(body, ppRLine{line: styleMuted.Render("  Серверов нет."), point: -1})
+	} else {
+		if len(locals) > 0 {
+			body = append(body, ppRLine{
+				line:  clipLine(styleMuted.Render(fmt.Sprintf("   Свои серверы (%d):", len(locals))), w),
+				point: -1,
+			})
+			appendServers(locals)
+		}
+		for si := range pp.Subscriptions {
+			sub := &pp.Subscriptions[si]
+			var indices []int
+			for i := range pp.Servers {
+				if pp.Servers[i].SubID == sub.ID {
+					indices = append(indices, i)
+				}
+			}
+			if len(indices) == 0 {
+				continue
+			}
+			body = append(body, ppRLine{
+				line:  clipLine(styleMuted.Render(fmt.Sprintf("   %s (%d):", uiutil.Display(sub.Name), len(indices))), w),
+				point: -1,
+			})
+			appendServers(indices)
+		}
+	}
 
-		line := clipLine(prefix+text, w)
-		if selected {
-			line = highlightRow(line, w)
+	// Правила — в точности как в глобальном профиле роутинга.
+	body = append(body, ppRLine{
+		line:  clipLine(" "+styleMuted.Render(fmt.Sprintf("Правила (%d) · Shift+↑↓ перетащить:", len(pp.Rules))), w),
+		point: -1,
+	})
+	if len(pp.Rules) == 0 {
+		body = append(body, ppRLine{line: styleMuted.Render("  Правил нет."), point: -1})
+	}
+	for i, ln := range flat {
+		if ln.kind != ppPtRule {
+			continue
 		}
-		lines = append(lines, line)
+		r := pp.Rules[ln.sub]
+		selected := cur == i
+		prefix := "  "
+		if selected {
+			prefix = styleAccent.Render("▸ ")
+		}
+		chk := styleMuted.Render("[ ] ")
+		if r.Enabled {
+			chk = styleGreen.Render("[x] ")
+		}
+		badge := ppBadge(r.Outbound)
+		summary := summarizeRule(r)
+
+		leftW := termWidth(prefix) + termWidth(chk) + termWidth(badge) + 1
+		maxText := maxInt(8, w-leftW-1)
+
+		ruleName := uiutil.Display(r.Name)
+		label := ruleName
+		if summary != "" {
+			label = ruleName + " " + styleMuted.Render("("+summary+")")
+		}
+		if selected {
+			label = styleCursorRow.Render(clipLine(label, maxText))
+		}
+		row := clipLine(prefix+chk+badge+" "+label, w)
+		if selected {
+			row = highlightRow(row, w)
+		}
+		body = append(body, ppRLine{line: row, point: i})
+	}
+
+	// Скролл тела: шапка фиксирована, окно на остальное.
+	avail = maxInt(2, h-len(head))
+	selPos := 0
+	if cur >= 4 {
+		for i, l := range body {
+			if l.point == cur {
+				selPos = i
+				break
+			}
+		}
+	}
+	if selPos >= avail {
+		start = selPos - avail + 1
+	}
+	return head, body, start, avail
+}
+
+func (m model) renderPPOpen(w, h int) string {
+	head, body, start, avail := m.ppOpenLayout(w, h)
+
+	end := start + avail
+	if end > len(body) {
+		end = len(body)
+	}
+	lines := make([]string, 0, h)
+	lines = append(lines, head...)
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for _, l := range body[start:end] {
+		lines = append(lines, l.line)
 	}
 	return padLines(lines, h)
 }
 
-func countGroup(rows []ppRow, groupID string) int {
-	n := 0
-	for _, r := range rows {
-		if !r.isHeader && r.groupID == groupID {
-			n++
-		}
-	}
-	return n
-}
+// --- Формы (стиль окна добавления подписки) ---
 
-// renderBoxForm — окно формы в стиле добавления подписки: рамка с заголовком
-// внутри, поля, короткая подсказка внизу.
+// renderBoxForm — окно формы: рамка с заголовком внутри, поля, короткая
+// подсказка внизу.
 func renderBoxForm(w, h int, title string, rows []string, hint string) string {
 	innerW := maxInt(20, w-4)
 	box := renderBox(" ", rows, w)
@@ -1176,31 +1383,6 @@ func renderBoxForm(w, h int, title string, rows []string, hint string) string {
 	return padLines(lines, h)
 }
 
-func (m model) renderOutPicker(w, h int) string {
-	rows := m.ppPickerRows()
-	innerW := maxInt(24, w-4)
-
-	var body []string
-	for i, row := range rows {
-		if row.isHeader {
-			body = append(body, styleMuted.Render("  "+row.title))
-			continue
-		}
-		prefix := "  "
-		name := uiutil.Display(row.title)
-		if i == m.ppOutPicker.cursor {
-			prefix = styleAccent.Render("▸ ")
-			name = styleCursorRow.Render(name)
-		}
-		line := clipLine(fmt.Sprintf("%s%s", prefix, name), innerW)
-		if i == m.ppOutPicker.cursor {
-			line = highlightRow(line, innerW)
-		}
-		body = append(body, line)
-	}
-	return renderBoxForm(w, h, "Аутбаунд правила", body, "")
-}
-
 func (m model) renderPPForm(w, h int) string {
 	innerW := maxInt(20, w-4)
 	bar := styleAccent.Render("█")
@@ -1208,23 +1390,22 @@ func (m model) renderPPForm(w, h int) string {
 
 	nameVal := fieldValue(f.name, f.namePasted)
 	uaVal := fieldValue(f.ua, f.uaPasted)
-	hwidVal := fieldValue(f.customHWID, f.hwidPasted)
 	if f.step == 0 {
 		nameVal += bar
 	}
 	if f.step == 1 {
 		uaVal += bar
 	}
-	if f.step == 3 {
-		hwidVal += bar
-	}
 
 	var rows []string
 	rows = append(rows, wrapField("1. Название", nameVal, f.step == 0, innerW)...)
 	rows = append(rows, wrapField("2. User-Agent", uaVal, f.step == 1, innerW)...)
 	rows = append(rows, renderFormField("3. HWID (←/→)", "["+onOffLabel(f.sendHWID)+"]", f.step == 2, innerW))
-	rows = append(rows, wrapField("4. Свой HWID", hwidVal, f.step == 3, innerW)...)
-	return renderBoxForm(w, h, "Новый профиль прокси", rows, "  ↑↓ поля · Enter — далее / создать · Esc")
+	title := "Новый профиль прокси"
+	if f.editID != "" {
+		title = "Настройки профиля"
+	}
+	return renderBoxForm(w, h, title, rows, "  ↑↓ поля · Enter — далее / сохранить · Esc")
 }
 
 func (m model) renderPPSubForm(w, h int) string {
@@ -1251,10 +1432,7 @@ func (m model) renderPPSubForm(w, h int) string {
 	}
 	hwid := "выкл"
 	if m.ppOpen.SendHWID {
-		hwid = m.ppOpen.CustomHWID
-		if hwid == "" {
-			hwid = "авто"
-		}
+		hwid = "вкл"
 	}
 	rows = append(rows, "", styleMuted.Render(fmt.Sprintf("   UA: %s · HWID: %s", ua, hwid)))
 	return renderBoxForm(w, h, "Подписка профиля "+uiutil.Display(m.ppOpen.Name), rows, "  ↑↓ поля · Enter — далее / добавить · Esc")
@@ -1271,18 +1449,48 @@ func (m model) renderPPNodeForm(w, h int) string {
 	return renderBoxForm(w, h, "Сервер в профиль", rows, "  Enter — добавить · Esc")
 }
 
+// renderPPRuleForm — копия глобальной renderRuleForm, адаптированная под
+// профиль: действие циклит и собственные серверы профиля.
 func (m model) renderPPRuleForm(w, h int) string {
 	innerW := maxInt(20, w-4)
 	bar := styleAccent.Render("█")
 	f := m.ppRuleForm
+	isNew := f.editIdx < 0
+	typeStep, valueStep, _, _ := f.steps()
 
-	valVal := fieldValue(f.value, f.valuePasted)
-	if f.step == 1 {
-		valVal += bar
+	nameVal := f.name
+	if f.step == 0 {
+		nameVal += bar
+	}
+	valText := f.value
+	if f.step == valueStep {
+		valText += bar
 	}
 
+	typeNum, valNum, outNum := 2, 3, 4
+	ft := ruleFieldTypes[f.matchType]
 	var rows []string
-	rows = append(rows, renderFormField("1. Тип (←/→)", "["+ruleKindName(f.kind)+"]", f.step == 0, innerW))
-	rows = append(rows, wrapField("2. Значения (через запятую)", valVal, f.step == 1, innerW)...)
-	return renderBoxForm(w, h, "Новое правило профиля", rows, "  ←→ тип · ↑↓ поля · Enter — далее · Esc")
+	rows = append(rows, wrapField("1. Название", nameVal, f.step == 0, innerW)...)
+	if isNew {
+		typeNum, valNum, outNum = 3, 4, 5
+		jVal := fieldValue(f.jsonRules, f.jsonPasted)
+		if r := []rune(jVal); len(r) > 120 {
+			jVal = fmt.Sprintf("[%d симв.] %s ... %s", len(r), string(r[:45]), string(r[len(r)-45:]))
+		}
+		if f.step == 1 {
+			jVal += bar
+		}
+		rows = append(rows, wrapField("2. JSON правил (опц.)", jVal, f.step == 1, innerW)...)
+		rows = append(rows, clipLine(styleMuted.Render("   Вставь [{...}] или путь к .json — добавятся все правила пачкой"), innerW))
+	}
+	rows = append(rows, renderFormField(fmt.Sprintf("%d. Тип (←/→)", typeNum), "["+ft.label+"]", f.step == typeStep, innerW))
+	rows = append(rows, wrapField(fmt.Sprintf("%d. Значения", valNum), valText, f.step == valueStep, innerW)...)
+	rows = append(rows, clipLine(styleMuted.Render("   пр.: "+ft.hint), innerW))
+	rows = append(rows, renderFormField(fmt.Sprintf("%d. Действие (←/→)", outNum), "["+m.ppOutboundLabel(f.outbound)+"]", f.step == typeStep+2, innerW))
+
+	title := "Новое правило профиля"
+	if !isNew {
+		title = "Редактирование правила профиля"
+	}
+	return renderBoxForm(w, h, title, rows, "  ↑↓ поля · Enter далее · Ctrl+S сохр · Esc")
 }

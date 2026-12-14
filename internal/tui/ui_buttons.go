@@ -87,8 +87,12 @@ func (m model) footerBtnEnabled(id footerBtnID) bool {
 			return false
 		case tabSubs:
 			if m.ppOpen != nil {
-				return len(m.ppRows()) > 0 && (m.ppTab == 1 ||
-					m.ppRows()[m.ppCursor].serverIdx >= 0)
+				flat := m.ppFlat()
+				if m.ppCursor < 0 || m.ppCursor >= len(flat) {
+					return false
+				}
+				k := flat[m.ppCursor].kind
+				return k == ppPtServer || k == ppPtRule
 			}
 			return len(m.pps) > 0
 		case tabSettings:

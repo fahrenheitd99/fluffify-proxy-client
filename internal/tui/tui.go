@@ -168,16 +168,14 @@ type model struct {
 	subForm subFormState // форма добавления глобальной подписки (из «Сервера»)
 	burst   burstState
 
-	pps         []config.ProxyProfile // кэш изолированных профилей
-	ppOpen      *config.ProxyProfile  // открытый профиль (экран Сервера/Правила)
-	ppTab       int                   // 0=Сервера, 1=Правила
-	ppCursor    int
-	ppOffset    int
-	ppForm      ppFormState
-	ppSubForm   ppSubFormState
-	ppNodeForm  ppNodeFormState
-	ppRuleForm  ppRuleFormState
-	ppOutPicker ppOutPicker
+	pps        []config.ProxyProfile // кэш изолированных профилей
+	ppOpen     *config.ProxyProfile  // открытый профиль (параметры/сервера/правила)
+	ppCursor   int
+	ppOffset   int
+	ppForm     ppFormState
+	ppSubForm  ppSubFormState
+	ppNodeForm ppNodeFormState
+	ppRuleForm ppRuleFormState
 
 	// Сокет демона и профиль, который ждёт перезапуска демона с правами админа
 	sock           string
@@ -601,7 +599,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	if key == " " && m.tab != tabSettings {
+	if key == " " && m.tab == tabServers {
 		return m.toggleConnection()
 	}
 
@@ -2024,9 +2022,9 @@ func (m model) renderFooter(w int) string {
 		}
 	case tabSubs:
 		if narrow {
-			help = "a доб · ⏎/u обн · U все · spc · q выход"
+			help = "a доб · ⏎ открыть · ctrl+⏎ вкл/выкл · u обн · q"
 		} else {
-			help = "a добавить · enter/u обновить · U обновить все · space тоггл · q выход"
+			help = "a добавить · enter открыть · ctrl+enter вкл/выкл · u обновить · q выход"
 		}
 	case tabSettings:
 		if m.devOpen {

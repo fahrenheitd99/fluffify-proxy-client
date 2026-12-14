@@ -19,11 +19,10 @@ import (
 type ProxyProfile struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// UserAgent и HWID — собственные идентификаторы профиля: используются
-	// в подписках этого профиля и НЕ берутся из глобальных настроек.
-	UserAgent  string `json:"user_agent,omitempty"`
-	SendHWID   bool   `json:"send_hwid"`
-	CustomHWID string `json:"custom_hwid,omitempty"`
+	// UserAgent и HWID — собственные идентификаторы профиля: используется
+	// в подписках этого профиля и НЕ берётся из глобальных настроек.
+	UserAgent string `json:"user_agent,omitempty"`
+	SendHWID  bool   `json:"send_hwid"`
 
 	// SelectedServerID — основной аутбаунд профиля (как выбранный сервер
 	// в глобальном списке): трафик без совпадений с правилами идёт в него.

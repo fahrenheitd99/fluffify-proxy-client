@@ -104,8 +104,6 @@ func (m *model) markFieldPasted() {
 			m.ppForm.namePasted = true
 		case 1:
 			m.ppForm.uaPasted = true
-		case 3:
-			m.ppForm.hwidPasted = true
 		}
 	case m.ppOpen != nil && m.ppSubForm.active:
 		if m.ppSubForm.step == 0 {
@@ -114,7 +112,10 @@ func (m *model) markFieldPasted() {
 	case m.ppOpen != nil && m.ppNodeForm.active:
 		m.ppNodeForm.pasted = true
 	case m.ppOpen != nil && m.ppRuleForm.active:
-		if m.ppRuleForm.step == 1 {
+		// Шаг 1 у нового правила — поле JSON-импорта; у существующего — значения.
+		if m.ppRuleForm.editIdx < 0 {
+			m.ppRuleForm.jsonPasted = true
+		} else {
 			m.ppRuleForm.valuePasted = true
 		}
 	}
@@ -130,8 +131,8 @@ func (m *model) clearFieldPasted() {
 	m.settingsForm.valuePasted = false
 	m.ppForm.namePasted = false
 	m.ppForm.uaPasted = false
-	m.ppForm.hwidPasted = false
 	m.ppSubForm.urlPasted = false
 	m.ppNodeForm.pasted = false
 	m.ppRuleForm.valuePasted = false
+	m.ppRuleForm.jsonPasted = false
 }
