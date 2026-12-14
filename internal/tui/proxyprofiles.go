@@ -226,12 +226,8 @@ func (m model) ppPickerRows() []ppPickerRow {
 		{out: "block", label: "Block"},
 	}
 	for _, g := range m.ppGroups() {
-		arrow := " ▾  "
-		if m.ppCollapsed[g.gid] {
-			arrow = " ▸  "
-		}
 		rows = append(rows, ppPickerRow{isHeader: true, gid: g.gid,
-			label: arrow + fmt.Sprintf("%s [%d]", uiutil.Display(g.title), len(g.indices))})
+			title: g.title, info: g.info, count: len(g.indices)})
 		if m.ppCollapsed[g.gid] {
 			continue
 		}
@@ -248,6 +244,9 @@ type ppPickerRow struct {
 	isHeader bool
 	gid      string // groupID заголовка (для сворачивания)
 	label    string
+	title    string // данные цветного заголовка группы
+	info     *config.SubInfo
+	count    int
 }
 
 // ppPickerOut — текущее значение аутбаунда, подсвечиваемое в модалке.
@@ -501,8 +500,11 @@ func (m *model) ppSyncScroll() {
 		}
 	}
 	maxStart := maxInt(0, len(body)-avail)
-	if selPos < m.ppScroll || selPos >= m.ppScroll+avail {
-		m.ppScroll = maxInt(0, selPos-avail/3)
+	switch {
+	case selPos < m.ppScroll:
+		m.ppScroll = selPos
+	case selPos >= m.ppScroll+avail:
+		m.ppScroll = selPos - avail + 1
 	}
 	m.ppScroll = clampInt(m.ppScroll, 0, maxStart)
 }
@@ -1856,11 +1858,13 @@ func (m model) renderOutPicker(w, h int) string {
 	if end > len(rows) {
 		end = len(rows)
 	}
+	innerW := maxInt(20, w-4)
 	lines := make([]string, 0, end-scroll+1)
 	for i := scroll; i < end; i++ {
 		r := rows[i]
 		if r.isHeader {
-			lines = append(lines, styleMuted.Render("  "+r.label))
+			// Цветной заголовок группы — как в списках по всему приложению.
+			lines = append(lines, clipLine(m.ppGroupHeaderLine(innerW, r.gid, r.title, r.info, r.count, -1, -1), innerW))
 			continue
 		}
 		sel := i == m.ppOutPicker.cursor
@@ -1869,15 +1873,15 @@ func (m model) renderOutPicker(w, h int) string {
 			prefix = styleAccent.Render("▸ ")
 		}
 		val := r.label
-		if r.out == cur && !r.isHeader {
+		if r.out == cur {
 			val += " " + styleGreen.Render("✓")
 		}
 		if sel {
 			val = styleCursorRow.Render(val)
 		}
-		line := clipLine(prefix+val, w)
+		line := clipLine(prefix+val, innerW)
 		if sel {
-			line = highlightRow(line, w)
+			line = highlightRow(line, innerW)
 		}
 		lines = append(lines, line)
 	}

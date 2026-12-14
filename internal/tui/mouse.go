@@ -189,6 +189,16 @@ func (m model) handleMouseWheel(dir int) (tea.Model, tea.Cmd) {
 				m.ppOutPicker.scroll = clampInt(m.ppOutPicker.scroll+dir, 0, len(rows)-maxVis)
 				return m, nil
 			}
+			if m.ppSection != ppSecOverview {
+				// Секции «Сервера»/«Правила»: колесо едет по пунктам по одному.
+				n := len(m.ppFlat())
+				if n == 0 {
+					return m, nil
+				}
+				m.ppCursor = clampInt(m.ppCursor+dir, 0, n-1)
+				m.ppSyncScroll()
+				return m, nil
+			}
 			_, body, _, avail := m.ppOpenLayout(m.width, maxInt(6, m.listHeight()))
 			if len(body) <= avail {
 				return m, nil
