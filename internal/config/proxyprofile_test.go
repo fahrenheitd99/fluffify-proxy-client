@@ -11,10 +11,10 @@ func TestProxyProfileRoundTrip(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 
 	pp := ProxyProfile{
-		ID:             "pp-test-1",
-		Name:           "Тест-профиль",
-		UserAgent:      "FluffifyUA/1.0",
-		HWID:           "hw-123",
+		ID:        "pp-test-1",
+		Name:      "Тест-профиль",
+		UserAgent: "FluffifyUA/1.0",
+		HWID:      "hw-123",
 		Rules: []RoutingRule{{
 			ID:       "r1",
 			Name:     "ru",
