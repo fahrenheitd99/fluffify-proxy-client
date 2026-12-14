@@ -86,6 +86,7 @@ const (
 	ppPtGroupHdr        // заголовок группы серверов
 	ppPtServer          // сервер профиля
 	ppPtRule            // правило
+	ppPtPrevSub         // имя подписки в превью бокса «Сервера» (обзор)
 )
 
 // Секции открытого профиля.
@@ -107,6 +108,21 @@ type ppLine struct {
 type proxySubsDone struct {
 	err error
 	pp  config.ProxyProfile
+}
+
+// ppPrevRow — строка превью бокса: текст и пункт сквозного списка (−1 — не пункт).
+type ppPrevRow struct {
+	line  string
+	point int
+}
+
+// ppPrevRowLines — только тексты строк для renderBox.
+func ppPrevRowLines(rows []ppPrevRow) []string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.line)
+	}
+	return out
 }
 
 type ppRLine struct {
@@ -418,7 +434,7 @@ func (m model) ppFirstItemIdx() int {
 func (m model) ppOverviewEntryIdx(sec int) int {
 	n := len(m.ppFlatParams())
 	if sec == ppSecRules {
-		return n + 1
+		return n + 1 + len(m.ppPreviewGroups())
 	}
 	return n
 }
@@ -434,10 +450,12 @@ func (m model) ppFlat() []ppLine {
 	case ppSecRules:
 		return m.ppFlatRules()
 	}
-	// Обзор: Параметры + вход в секции Сервера/Правила.
-	return append(m.ppFlatParams(),
-		ppLine{kind: ppPtSec, sub: ppSecServers},
-		ppLine{kind: ppPtSec, sub: ppSecRules})
+	// Обзор: Параметры + вход «Сервера» + имена подписок превью + вход «Правила».
+	fl := append(m.ppFlatParams(), ppLine{kind: ppPtSec, sub: ppSecServers})
+	for _, g := range m.ppPreviewGroups() {
+		fl = append(fl, ppLine{kind: ppPtPrevSub, gid: g.gid})
+	}
+	return append(fl, ppLine{kind: ppPtSec, sub: ppSecRules})
 }
 
 func (m model) ppFlatParams() []ppLine {
@@ -455,6 +473,19 @@ type ppGroup struct {
 	title   string
 	info    *config.SubInfo
 	indices []int
+}
+
+// ppPreviewGroups — группы-подписки для превью бокса «Сервера»: только
+// импортированные подписки, локальные «Ноды» в превью не показываются.
+func (m model) ppPreviewGroups() []ppGroup {
+	var out []ppGroup
+	for _, g := range m.ppGroups() {
+		if g.gid == "local" {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 func (m model) ppGroups() []ppGroup {
@@ -743,6 +774,11 @@ func (m model) handlePPOpenKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			// Заголовок подписки: Enter — обновить её.
+			m.notice = "Обновляю подписку…"
+			m.noticeErr = nil
+			return m, m.syncOneSubCmd(line.gid)
+		case ppPtPrevSub:
+			// Имя подписки в превью бокса «Сервера»: Enter — обновить её.
 			m.notice = "Обновляю подписку…"
 			m.noticeErr = nil
 			return m, m.syncOneSubCmd(line.gid)
@@ -1793,7 +1829,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 	// Боксы «Сервера (N)» и «Правила (N)»: кликабельный заголовок — вход
 	// в секцию; список под ним — только заголовки подписок (серверы) /
 	// серые строки (правила — редактируются только в секции).
-	pushBox := func(title string, sec int, preview func() []string) {
+	pushBox := func(title string, sec int, preview func(entryIdx int) []ppPrevRow) {
 		entryIdx := -1
 		for i, ln := range flat {
 			if ln.kind == ppPtSec && ln.sub == sec {
@@ -1801,11 +1837,11 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 				break
 			}
 		}
-		var rows []string
+		var rows []ppPrevRow
 		if sec != ppSecServers || !m.ppPrevColl[sec] {
-			rows = preview()
+			rows = preview(entryIdx)
 		}
-		lines := strings.Split(renderBox(title, rows, w), "\n")
+		lines := strings.Split(renderBox(title, ppPrevRowLines(rows), w), "\n")
 		for i, ln := range lines {
 			pt := -1
 			if i == 1 {
@@ -1813,6 +1849,8 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 				if cur == entryIdx {
 					ln = ppHighlightBoxRow(ln, innerW)
 				}
+			} else if i >= 2 && i-2 < len(rows) {
+				pt = rows[i-2].point // строки превью — свои пункты
 			}
 			body = append(body, ppRLine{line: clipLine(ln, w), point: pt, sec: sec})
 		}
@@ -1830,26 +1868,31 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 		return " ▾"
 	}
 
-	pushBox(fmt.Sprintf("Сервера (%d)%s", len(pp.Servers), arrowOf(ppSecServers)), ppSecServers, func() []string {
-		if len(pp.Servers) == 0 {
-			return []string{styleMuted.Render("   Серверов нет.")}
+	pushBox(fmt.Sprintf("Сервера (%d)%s", len(pp.Servers), arrowOf(ppSecServers)), ppSecServers, func(entryIdx int) []ppPrevRow {
+		subs := m.ppPreviewGroups()
+		if len(subs) == 0 {
+			return []ppPrevRow{{line: styleMuted.Render("   Серверов нет.")}}
 		}
-		// В превью — только заголовки подписок; серверы — в секции.
-		var out []string
-		for _, g := range m.ppGroups() {
-			out = append(out, m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), -1, -1, false))
+		// В превью — только имена подписок; каждое имя выделяется и по
+		// клику/Enter обновляет подписку. Серверы — в секции.
+		out := make([]ppPrevRow, 0, len(subs))
+		for i, g := range subs {
+			out = append(out, ppPrevRow{
+				line:  m.ppGroupHeaderLine(w, g.gid, g.title, g.info, len(g.indices), entryIdx+1+i, cur, false),
+				point: entryIdx + 1 + i,
+			})
 		}
 		return out
 	})
 
-	pushBox(fmt.Sprintf("Правила (%d)%s", len(pp.Rules), arrowOf(ppSecRules)), ppSecRules, func() []string {
+	pushBox(fmt.Sprintf("Правила (%d)%s", len(pp.Rules), arrowOf(ppSecRules)), ppSecRules, func(int) []ppPrevRow {
 		if len(pp.Rules) == 0 {
-			return []string{styleMuted.Render("   Правил нет.")}
+			return []ppPrevRow{{line: styleMuted.Render("   Правил нет.")}}
 		}
 		// Серые строки: из меню профиля правила не редактируются.
-		var out []string
+		var out []ppPrevRow
 		for _, r := range pp.Rules {
-			out = append(out, m.ppRulePreviewLine(w, r))
+			out = append(out, ppPrevRow{line: m.ppRulePreviewLine(w, r)})
 		}
 		return out
 	})

@@ -407,8 +407,8 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 
 	// Обзор: клик по заголовку бокса — выделить его; двойной — открыть
 	// секцию (клавишами — Enter). Правый клик сворачивает превью — бокс
-	// «Правила» сворачиваем, «Сервера» — всегда развёрнут. Клик по превью
-	// и рамке бокса ничего не делает.
+	// «Правила» сворачиваем, «Сервера» — всегда развёрнут. Клик по имени
+	// подписки в превью — выделить и обновить эту подписку.
 	if m.ppSection == ppSecOverview {
 		if row.sec == ppSecServers || row.sec == ppSecRules {
 			if row.point < 0 {
@@ -420,6 +420,16 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 			}
 			if btn != tea.MouseButtonLeft {
 				return m, nil
+			}
+			if flat := m.ppFlat(); row.point < len(flat) && flat[row.point].kind == ppPtPrevSub {
+				if isDouble {
+					return m, nil // обновление уже запущено первым кликом
+				}
+				m.ppCursor = row.point
+				gid := flat[row.point].gid
+				m.notice = "Обновляю подписку…"
+				m.noticeErr = nil
+				return m, m.syncOneSubCmd(gid)
 			}
 			m.ppCursor = row.point // выделение заголовка бокса
 			if isDouble {
