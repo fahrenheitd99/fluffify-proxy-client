@@ -26,6 +26,11 @@ func (m *model) closeAllForms() {
 	m.profileForm = profileFormState{}
 	m.providerForm = providerFormState{}
 	m.jsonImportForm = jsonImportFormState{}
+	m.ppForm = ppFormState{}
+	m.ppSubForm = ppSubFormState{}
+	m.ppNodeForm = ppNodeFormState{}
+	m.ppRuleForm = ppRuleFormState{}
+	m.ppOutPicker = ppOutPickerState{}
 	m.devOpen = false
 }
 
@@ -54,16 +59,75 @@ func (m model) breadcrumbs() []breadcrumb {
 		return items
 
 	case tabSubs:
+		// Вкладка «Профили прокси»: путь строится по открытому профилю,
+		// его секциям и формам.
+		root := func(m *model) {
+			m.closeAllForms()
+			m.ppSave()
+			m.ppOpen = nil
+			m.ppSection = ppSecOverview
+			m.ppScroll = 0
+		}
 		items := []breadcrumb{
-			{
-				label: "Подписки",
+			{label: "Профили прокси", action: root},
+		}
+		if m.ppOpen == nil {
+			if m.ppForm.active {
+				items = append(items, breadcrumb{label: "Новый профиль"})
+			}
+			return items
+		}
+
+		items = append(items, breadcrumb{
+			label: func() string {
+				if n := strings.TrimSpace(m.ppOpen.Name); n != "" {
+					return uiutil.Display(n)
+				}
+				return "Профиль"
+			}(),
+			action: func(m *model) {
+				m.closeAllForms()
+				m.ppSection = ppSecOverview
+				m.ppCursor = 0
+				m.ppScroll = 0
+			},
+		})
+
+		switch m.ppSection {
+		case ppSecServers, ppSecRules:
+			sec := m.ppSection
+			lbl := "Сервера"
+			if sec == ppSecRules {
+				lbl = "Правила"
+			}
+			items = append(items, breadcrumb{
+				label: lbl,
 				action: func(m *model) {
 					m.closeAllForms()
+					m.ppSection = sec
+					m.ppCursor = 0
+					m.ppScroll = 0
 				},
-			},
+			})
 		}
-		if m.subForm.active {
+
+		// Формы поверх профиля — последний сегмент пути.
+		switch {
+		case m.ppForm.active:
+			items = append(items, breadcrumb{label: "Настройки профиля"})
+		case m.ppSubForm.active:
 			items = append(items, breadcrumb{label: "Новая подписка"})
+		case m.ppNodeForm.active:
+			items = append(items, breadcrumb{label: "Сервер в профиль"})
+		case m.ppRuleForm.active:
+			lbl := "Новое правило"
+			if m.ppRuleForm.editIdx >= 0 {
+				lbl = "Правка правила"
+				if n := strings.TrimSpace(m.ppRuleForm.name); n != "" {
+					lbl = n
+				}
+			}
+			items = append(items, breadcrumb{label: lbl})
 		}
 		return items
 

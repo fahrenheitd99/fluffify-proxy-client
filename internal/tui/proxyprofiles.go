@@ -225,40 +225,19 @@ func (m model) ppPickerRows() []ppPickerRow {
 		{out: "direct", label: "Direct"},
 		{out: "block", label: "Block"},
 	}
-	pp := m.ppOpen
-	if pp == nil {
-		return rows
-	}
-	var locals []int
-	for i := range pp.Servers {
-		if pp.Servers[i].SubID == "" {
-			locals = append(locals, i)
+	for _, g := range m.ppGroups() {
+		arrow := " ▾  "
+		if m.ppCollapsed[g.gid] {
+			arrow = " ▸  "
 		}
-	}
-	if len(locals) > 0 {
-		rows = append(rows, ppPickerRow{isHeader: true,
-			label: fmt.Sprintf("Свои серверы (%d)", len(locals))})
-		for _, idx := range locals {
-			rows = append(rows, ppPickerRow{out: "sv:" + pp.Servers[idx].ID,
-				label: uiutil.Display(pp.Servers[idx].Name)})
-		}
-	}
-	for si := range pp.Subscriptions {
-		sub := &pp.Subscriptions[si]
-		var indices []int
-		for i := range pp.Servers {
-			if pp.Servers[i].SubID == sub.ID {
-				indices = append(indices, i)
-			}
-		}
-		if len(indices) == 0 {
+		rows = append(rows, ppPickerRow{isHeader: true, gid: g.gid,
+			label: arrow + fmt.Sprintf("%s [%d]", uiutil.Display(g.title), len(g.indices))})
+		if m.ppCollapsed[g.gid] {
 			continue
 		}
-		rows = append(rows, ppPickerRow{isHeader: true,
-			label: fmt.Sprintf("%s (%d)", uiutil.Display(sub.Name), len(indices))})
-		for _, idx := range indices {
-			rows = append(rows, ppPickerRow{out: "sv:" + pp.Servers[idx].ID,
-				label: uiutil.Display(pp.Servers[idx].Name)})
+		for _, idx := range g.indices {
+			rows = append(rows, ppPickerRow{out: "sv:" + m.ppOpen.Servers[idx].ID,
+				label: uiutil.Display(m.ppOpen.Servers[idx].Name)})
 		}
 	}
 	return rows
@@ -267,6 +246,7 @@ func (m model) ppPickerRows() []ppPickerRow {
 type ppPickerRow struct {
 	out      string
 	isHeader bool
+	gid      string // groupID заголовка (для сворачивания)
 	label    string
 }
 
@@ -345,6 +325,8 @@ func (m model) handlePPOutPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		r := rows[m.ppOutPicker.cursor]
 		if r.isHeader {
+			// Заголовок группы — свернуть/развернуть.
+			m.ppCollapsed[r.gid] = !m.ppCollapsed[r.gid]
 			return m, nil
 		}
 		m.ppApplyOutbound(r.out)
@@ -1539,8 +1521,8 @@ func (m model) ppGroupHeaderLine(w int, gid, title string, info *config.SubInfo,
 	return headerLine
 }
 
-// ppServerLine — строка сервера как в глобальном списке: точка, тег
-// протокола, имя; у основного — метка справа.
+// ppServerLine — строка сервера как в глобальном списке: точка и тег
+// протокола.
 func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 	pp := m.ppOpen
 	srv := pp.Servers[idx]
@@ -1552,21 +1534,16 @@ func (m model) ppServerLine(w, idx, flatIdx, cur int) string {
 	dot := m.ppServerMark(idx)
 	protoTag := styleMuted.Render(fmt.Sprintf("[%-5s] ", shortProto(srv.Protocol)))
 
-	main := ""
-	if srv.ID == pp.SelectedServerID || (pp.SelectedServerID == "" && idx == 0) {
-		main = styleMuted.Render(" основной")
-	}
-
 	leftFixed := termWidth(prefix) + termWidth(dot) + termWidth(protoTag)
-	nameMax := maxInt(8, w-leftFixed-termWidth(main)-1)
+	nameMax := maxInt(8, w-leftFixed-1)
 
 	nameText := clipLine(uiutil.Display(srv.Name), nameMax)
 	if cur == flatIdx {
 		nameText = styleCursorRow.Render(nameText)
 	}
 
-	pad := maxInt(0, w-leftFixed-termWidth(nameText)-termWidth(main))
-	serverLine := clipLine(prefix+dot+protoTag+nameText+strings.Repeat(" ", pad)+main, w)
+	pad := maxInt(0, w-leftFixed-termWidth(nameText))
+	serverLine := clipLine(prefix+dot+protoTag+nameText+strings.Repeat(" ", pad), w)
 	if cur == flatIdx {
 		serverLine = highlightRow(serverLine, w)
 	}
@@ -1606,26 +1583,11 @@ func (m model) ppRuleLine(w, flatIdx, cur int, r config.RoutingRule) string {
 	return row
 }
 
-// ppScrollWindow — окно прокрутки: от ppScroll с подгонкой к курсору.
-func ppScrollWindow(bodyLen, avail, scroll, selPos int) int {
+// ppScrollWindow — окно прокрутки: ppScroll, зажатый в границы тела.
+// Подгонку к курсору делает ppSyncScroll при движении курсора.
+func ppScrollWindow(bodyLen, avail, scroll int) int {
 	maxStart := maxInt(0, bodyLen-avail)
-	start := clampInt(scroll, 0, maxStart)
-	if selPos < start {
-		start = selPos
-	}
-	if selPos >= start+avail {
-		start = maxStart - avail + 1
-		if selPos < start {
-			start = selPos
-		}
-	}
-	if start > maxStart {
-		start = maxStart
-	}
-	if start < 0 {
-		start = 0
-	}
-	return start
+	return clampInt(scroll, 0, maxStart)
 }
 
 // --- Обзор: боксы «Параметры», «Сервера», «Правила» ---
@@ -1641,7 +1603,9 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 		uaVal = blurred
 	}
 	hwid := strings.TrimSpace(pp.HWID)
-	if hwid == "" {
+	if hwid != "" {
+		hwid = blurred
+	} else {
 		hwid = onOffLabel(false)
 	}
 	paramRows := []string{
@@ -1715,14 +1679,7 @@ func (m model) ppOverviewLayout(w, h int, flat []ppLine, cur int) (head []string
 	})
 
 	avail = maxInt(2, h-len(head))
-	selPos := 0
-	for i, l := range body {
-		if l.point == cur {
-			selPos = i
-			break
-		}
-	}
-	start = ppScrollWindow(len(body), avail, m.ppScroll, selPos)
+	start = ppScrollWindow(len(body), avail, m.ppScroll)
 	return head, body, start, avail
 }
 
@@ -1750,14 +1707,7 @@ func (m model) ppServersLayout(w, h int, flat []ppLine, cur int) (head []string,
 	}
 
 	avail = maxInt(2, h)
-	selPos := 0
-	for i, l := range body {
-		if l.point == cur {
-			selPos = i
-			break
-		}
-	}
-	start = ppScrollWindow(len(body), avail, m.ppScroll, selPos)
+	start = ppScrollWindow(len(body), avail, m.ppScroll)
 	return nil, body, start, avail
 }
 
@@ -1780,14 +1730,7 @@ func (m model) ppRulesLayout(w, h int, flat []ppLine, cur int) (head []string, b
 	}
 
 	avail = maxInt(2, h)
-	selPos := 0
-	for i, l := range body {
-		if l.point == cur {
-			selPos = i
-			break
-		}
-	}
-	start = ppScrollWindow(len(body), avail, m.ppScroll, selPos)
+	start = ppScrollWindow(len(body), avail, m.ppScroll)
 	return nil, body, start, avail
 }
 

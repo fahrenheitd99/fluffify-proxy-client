@@ -186,20 +186,20 @@ func (m model) handleMouseWheel(dir int) (tea.Model, tea.Cmd) {
 				if len(rows) <= maxVis {
 					return m, nil
 				}
-				m.ppOutPicker.scroll = clampInt(m.ppOutPicker.scroll+dir*3, 0, len(rows)-maxVis)
+				m.ppOutPicker.scroll = clampInt(m.ppOutPicker.scroll+dir, 0, len(rows)-maxVis)
 				return m, nil
 			}
 			_, body, _, avail := m.ppOpenLayout(m.width, maxInt(6, m.listHeight()))
 			if len(body) <= avail {
 				return m, nil
 			}
-			m.ppScroll = clampInt(m.ppScroll+dir*3, 0, len(body)-avail)
+			m.ppScroll = clampInt(m.ppScroll+dir, 0, len(body)-avail)
 			return m, nil
 		}
 		if len(m.pps) == 0 {
 			return m, nil
 		}
-		m.ppCursor = clampInt(m.ppCursor+dir*3, 0, len(m.pps)-1)
+		m.ppCursor = clampInt(m.ppCursor+dir, 0, len(m.pps)-1)
 
 	case tabSettings:
 		switch m.routingView {
@@ -300,6 +300,10 @@ func (m model) handleMouseProfiles(relY, bodyH, x int, btn tea.MouseButton, isDo
 		}
 		globalIdx := scroll + idx
 		if rows[globalIdx].isHeader {
+			// Двойной клик по заголовку группы — свернуть/развернуть.
+			if isDouble {
+				m.ppCollapsed[rows[globalIdx].gid] = !m.ppCollapsed[rows[globalIdx].gid]
+			}
 			return m, nil
 		}
 		m.ppOutPicker.cursor = globalIdx
